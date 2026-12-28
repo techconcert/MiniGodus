@@ -3,7 +3,7 @@
 // It reads the game state and changes nothing in the game.
 //
 // Dirty strips: everything drawn on the map depends only on the game state and on the display state below. The display state moves in one place,
-// g2_refresh(), which then hashes what every map strip shows and marks the strips whose hash changed. So strips drawn at different times still
+// gfx2_tick(), where g2_signature() then hashes what every map strip shows and marks the strips whose hash changed. So strips drawn at different times still
 // fit together (no tearing), and a still picture is not sent again.
 #include "gfx2_art.h"
 #include "gfx2.h"
@@ -35,25 +35,69 @@ static inline G2Spr g2_info(int id) {
 }
 
 // ---------------------------------------------------------------- sprites
-static void g2_blit(uint16_t* out, int wx0, int wy0, int wx, int wy, int id, int flip, const uint16_t* pal, int sway) {
-  G2Spr s = G2_SPR[id];
+// Rows are packed one after the other (pack_row in art/gen.py): a byte with the number of bytes that follow, then tokens. 0x0n: n clear pixels.
+// 0xFn: n + 1 shadow pixels. 0x00, 0xcn: n + 5 pixels of colour c. 0xab: pixel a, then pixel b. Clear pixels at the end of a row are left out.
+struct G2Draw {
+  uint16_t* dst;                               // the strip row being drawn
+  const uint16_t* pal;
+  int x, w, r;                                 // screen column of the sprite's left edge, its width, the sprite row
+  int flip, glass, thin;                       // thin >= 0: smoke (age t: half see-through, thinned by dithering)
+};
+static void g2_span(const G2Draw& d, int c, int n, int v) {          // n pixels of value v from sprite column c
+  int a = d.x + (d.flip ? d.w - c - n : c), e = a + n;
+  if (a < 0) a = 0;
+  if (e > GC_W) e = GC_W;
+  if (a >= e) return;
+  uint16_t* p = d.dst + a;
+  uint16_t* end = d.dst + e;
+  if (d.thin >= 0) {
+    for (int px = a; px < e; px++, p++) {
+      c = px - d.x;
+      if (G2_BAYER[(d.r & 3) * 4 + (c & 3)] * 4 >= d.thin - 4) *p = blend50(*p, 0xDEFC);      // it thins out as it rises
+    }
+  } else if (v == 15) {
+    do { *p = g2_dark(*p); } while (++p < end);
+  } else if (v == 14 && d.glass) {
+    for (int px = a; px < e; px++, p++) {
+      c = d.flip ? d.x + d.w - 1 - px : px - d.x;
+      *p = g2_night ? ((c + d.r) & 3 ? 0xFEAE : 0xFFB6) : ((c + d.r) & 2 ? 0x3A6E : 0x5BD3);
+    }
+  } else {
+    uint16_t col = GC_RD16(&d.pal[v]);
+    do { *p = col; } while (++p < end);
+  }
+}
+// Draws the rows from 'from' on of a sprite that lie in this strip.
+static void g2_blit(uint16_t* out, int wx0, int wy0, int wx, int wy, int id, int flip, const uint16_t* pal, int sway, int from = 0, int thin = -1) {
+  G2Spr s = g2_info(id);
   int y = wy + s.oy, w = s.w * 2, x = wx - wx0 + (flip ? 0 : s.ox);
   if (y >= wy0 + GC_STRIP_H || y + s.h <= wy0 || x >= GC_W || x + w <= 0) return;
-  const uint16_t* p = pal ? pal : &G2_PAL[s.pal * 16];
   int r0 = y < wy0 ? wy0 - y : 0, r1 = y + s.h > wy0 + GC_STRIP_H ? wy0 + GC_STRIP_H - y : s.h;
+  if (r0 < from) r0 = from;
+  G2Draw d;
+  d.pal = pal ? pal : &G2_PAL[s.pal * 16]; d.w = w; d.flip = flip; d.glass = !pal || g2_force_glass; d.thin = thin;
+  const uint8_t* p = &G2_DATA[s.off_hi];
+  for (int r = 0; r < r0; r++) p += 1 + GC_RD8(p);
   for (int r = r0; r < r1; r++) {
-    const uint8_t* src = &G2_DATA[s.off_hi + r * s.w];
-    uint16_t* dst = out + (y + r - wy0) * GC_W;
-    int xs = x + (sway && r < s.h / 2 ? sway : 0);
-    for (int c = 0; c < w; c++) {
-      uint8_t v = GC_RD8(src + (c >> 1));
-      v = (c & 1) ? (v & 15) : (v >> 4);
-      if (!v) continue;
-      int px = xs + (flip ? w - 1 - c : c);
-      if (px < 0 || px >= GC_W) continue;
-      if (v == 15) dst[px] = g2_dark(dst[px]);
-      else if (v == 14 && (!pal || g2_force_glass)) dst[px] = g2_night ? ((c + r) & 3 ? 0xFEAE : 0xFFB6) : ((c + r) & 2 ? 0x3A6E : 0x5BD3);     // glass
-      else dst[px] = GC_RD16(&p[v]);
+    const uint8_t* end = p + 1 + GC_RD8(p);
+    p++;
+    d.dst = out + (y + r - wy0) * GC_W;
+    d.r = r;
+    d.x = x + (sway && r < s.h / 2 ? sway : 0);
+    int c = 0;
+    while (p < end) {
+      int t = GC_RD8(p++), v = t >> 4, n = t & 15;
+      if (!t) { t = GC_RD8(p++); v = t >> 4; n = (t & 15) + 5; }
+      else if (!v) { c += n; continue; }
+      else if (v == 15) n++;
+      else {                                      // a pair
+        g2_span(d, c, 1, v);
+        if (n) g2_span(d, c + 1, 1, n);
+        c += 2;
+        continue;
+      }
+      g2_span(d, c, n, v);
+      c += n;
     }
   }
 }
@@ -229,25 +273,6 @@ static void g2_house(uint16_t* out, int wx0, int wy0, int wx, int wy, int id) {
   g2_blit(out, wx0, wy0, wx, wy, id, 0, &G2_PAL[(g2_info(id).pal + 1) * 16], 0);
   g2_force_glass = 0;
 }
-// Only the lowest n rows of a sprite (a monument that is going up).
-static void g2_blit_cut(uint16_t* out, int wx0, int wy0, int wx, int wy, int id, int n, const uint16_t* pal) {
-  G2Spr s = g2_info(id);
-  int y = wy + s.oy, w = s.w * 2, x = wx - wx0 + s.ox;
-  int r0 = s.h - n, r1 = s.h;
-  if (y + r0 < wy0) r0 = wy0 - y;
-  if (y + r1 > wy0 + GC_STRIP_H) r1 = wy0 + GC_STRIP_H - y;
-  for (int r = r0; r < r1; r++) {
-    const uint8_t* src = &G2_DATA[s.off_hi + r * s.w];
-    uint16_t* dst = out + (y + r - wy0) * GC_W;
-    for (int c = 0; c < w; c++) {
-      uint8_t v = GC_RD8(src + (c >> 1));
-      v = (c & 1) ? (v & 15) : (v >> 4);
-      int px = x + c;
-      if (!v || px < 0 || px >= GC_W) continue;
-      dst[px] = v == 15 ? g2_dark(dst[px]) : GC_RD16(&pal[v]);
-    }
-  }
-}
 // The monument at stage 0..5 and of type 0..4, on its 48x48 footprint: the levelled plot, the paved base, the walls going up behind a scaffold.
 static void g2_monument(uint16_t* out, int wx0, int wy0, int px, int py, int st, int mt) {
   if (st <= 0) g2_spr(out, wx0, wy0, px, py, G2_MONSITE);
@@ -256,7 +281,7 @@ static void g2_monument(uint16_t* out, int wx0, int wy0, int px, int py, int st,
     g2_spr(out, wx0, wy0, px, py, G2_MONBASE);
     if (st >= 2) {
       G2Spr s = g2_info(G2_MON0 + mt);
-      g2_blit_cut(out, wx0, wy0, px, py, G2_MON0 + mt, s.h * (st - 1) / 4, &G2_PAL[(s.pal + g2_snowy) * 16]);
+      g2_blit(out, wx0, wy0, px, py, G2_MON0 + mt, 0, &G2_PAL[(s.pal + g2_snowy) * 16], 0, s.h - s.h * (st - 1) / 4);      // only the lowest rows yet
       g2_spr(out, wx0, wy0, px, py, G2_SCAFF);
     }
   }
@@ -513,17 +538,7 @@ static void g2_smoke(uint16_t* out, int wx0, int wy0) {
     for (int k = 0; k < 4; k++) {
       int t = (int)((g2_ta / 60 + (uint32_t)(k * 15 + b * 7)) % 60), sx = x - 4 + t / 5 + ((t / 7) & 1), sy = y - 4 - t / 2;
       if (t > 50 && (t & 1)) continue;
-      G2Spr s = g2_info(G2_SMOKE0 + (t < 14 ? 0 : (t < 36 ? 1 : 2)));
-      for (int r = 0; r < s.h; r++)
-        for (int c = 0; c < s.w * 2; c++) {
-          int X = sx + s.ox + c - wx0, Y = sy + s.oy + r - wy0;
-          uint8_t v = GC_RD8(&G2_DATA[s.off_hi + r * s.w + (c >> 1)]);
-          v = (c & 1) ? (v & 15) : (v >> 4);
-          if (!v || X < 0 || X >= GC_W || Y < 0 || Y >= GC_STRIP_H) continue;
-          if (G2_BAYER[(r & 3) * 4 + (c & 3)] * 4 < t - 4) continue;             // it thins out as it rises
-          uint16_t* p = &out[Y * GC_W + X];
-          *p = blend50(*p, 0xDEFC);
-        }
+      g2_blit(out, wx0, wy0, sx, sy, G2_SMOKE0 + (t < 14 ? 0 : (t < 36 ? 1 : 2)), 0, 0, 0, 0, t);
     }
   }
 }
