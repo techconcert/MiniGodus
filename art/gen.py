@@ -185,7 +185,7 @@ table("G2_RAMP", "uint16_t", vals, "palettes")
 table("G2_WATER", "uint16_t", wat, "palettes")
 
 # ------------------------------------------------------------------ sprites
-data, pals, recs, names = [], [], [], []
+data, pals, recs, names, SNOWY = [], [], [], [], set()      # SNOWY: palettes followed by their snowy version
 
 
 def quant(c, maxc=13):
@@ -256,7 +256,7 @@ def add(name, c, idx=None, group="sprites"):
         pal, m = quant(c)
         m = dict(m); m[GLASS] = 14; m[SHADOW] = 15; m[None] = 0
         p16 = [0] + [r565(q) for q in pal] + [0] * (15 - len(pal))
-        if p16 in pals:
+        if p16 in pals and pals.index(p16) not in SNOWY and pals.index(p16) - 1 not in SNOWY:
             po = pals.index(p16)
         else:
             po = len(pals); pals.append(p16)
@@ -307,7 +307,7 @@ def add_snowy(name, c, nroof=5):
         for x in range(c.w):
             q = c.p[y][x]
             c.p[y][x] = 0 if q is None else 14 if q == GLASS else 15 if q == SHADOW else mr[q] if c.tag[y][x] == "roof" else mw[q] + len(pr)
-    po = len(pals)
+    po = len(pals); SNOWY.add(po)
     rest = [r565(q) for q in pw] + [0] * (15 - len(pr) - len(pw))
     pals.append([0] + [r565(q) for q in pr] + rest)
     pals.append([0] + [SNOWCAP[round(k * 4 / max(1, len(pr) - 1))] for k in range(len(pr))] + rest)
@@ -352,7 +352,7 @@ add("FENCEH", A.fence(0)); add("FENCEV", A.fence(1))
 for k in range(3):
     for f in range(2):
         add(f"ANIMAL{k}{f}", A.animal(k, f))
-add("STAIRS_S", B.paint(B.stairs, 16, 16, "s")); add("STAIRS_N", A.stairs("n")); add("STAIRS_E", B.paint(B.stairs, 16, 16, "e"))
+add("STAIRS_S", B.paint(B.stairs, 16, 16, "s")); add("STAIRS_N", B.paint(B.stairs, 16, 16, "n", shadow=False)); add("STAIRS_E", B.paint(B.stairs, 16, 16, "e"))
 add("STAFF", A.staff())
 for k in range(3):
     add(f"SMOKE{k}", A.smoke(k))
@@ -437,7 +437,20 @@ out.append(f'static const char G2_FCHARS[] = "{CHARS}";')
 out.append("// where the smoke leaves the chimney, from the top left of the footprint: hut, wide cottage, tall cottage, manor")
 out.append("static const int8_t G2_CHIMNEY[4][2] = {{23, -15}, {37, -25}, {8, -24}, {21, -29}};")
 table("G2_DATA", "uint8_t", data, "sprites")
-table("G2_PAL", "uint16_t", [v for p in pals for v in p], "sprites")
+flat, at = [0], []
+k = 0
+while k < len(pals):
+    snowy = k + 1 < len(pals) and k in SNOWY
+    p = pals[k][1:14] + (pals[k + 1][1:14] if snowy else [])
+    while p and p[-1] == 0:
+        p.pop()
+    i = next((i for i in range(1, len(flat)) if flat[i:i + len(p)] == p), None)
+    if i is None:
+        i = len(flat); flat += p
+    at += [i - 1] * (2 if snowy else 1)
+    k += 2 if snowy else 1
+recs = [r[:4] + (at[r[4]] if r[4] != 255 else 0,) + r[5:] for r in recs]
+table("G2_PAL", "uint16_t", flat, "sprites")
 out.append("struct G2Spr { uint8_t w, h; int8_t ox, oy; uint16_t pal, off_hi; };      // w: width / 2; off_hi: where its rows start in G2_DATA, each row packed (see pack_row in art/gen.py)")
 assert len(data) < 65536, len(data)
 out.append("static const G2Spr G2_SPR[] GC_ROM_ATTR = {" + ",".join("{%d,%d,%d,%d,%d,%d}" % r for r in recs) + "};")

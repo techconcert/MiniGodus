@@ -169,11 +169,15 @@ def granary(m):
 
 
 def shrine(m):
-    m.cyl(16, 18.5, 13, 0, 2.5, STONE); m.cyl(16, 18.5, 10.8, 2.5, 4.5, MARBLE)
-    for a in range(30, 390, 60):
-        m.cyl(16 + 9 * math.cos(math.radians(a)), 18.5 + 8.4 * math.sin(math.radians(a)), 1.4, 4.5, 20, MARBLE, n=8)
-    m.cyl(16, 18, 3.4, 4.5, 6.5, STONE, n=10); flame(m, 16, 18.5, 6.5, 1.3)
-    m.lathe(16, 18.5, [(11.4, 20), (11.4, 22)], MARBLE, sy=.8); m.cone(16, 18.5, 12.8, 22, 35, BLUE, 20, eave=1); m.dome(16, 18.5, 1.9, 34.5, GOLD, 3)
+    m.lathe(16, 18.5, [(13.4, 0), (13.4, 3)], STONE, 24, STONE, .84); m.lathe(16, 18.5, [(11.4, 3), (11.4, 5)], MARBLE, 24, MARBLE, .84)
+    m.lathe(16, 17.5, [(9.6, 5), (9.6, 5.3)], NIGHT, 24, NIGHT, .84)      # a dark floor, so that the fire shows
+    for a in (0, 40, 140, 180):
+        m.cyl(16 + 9.4 * math.cos(math.radians(a)), 18.5 + 7.4 * math.sin(math.radians(a)), 1.5, 5, 21, MARBLE, n=8)
+    m.box(12.6, 18, 5, 19.4, 23, 7, STONE); flame(m, 16, 21, 7, 1.5)
+    m.lathe(16, 18.5, [(11.8, 21), (11.8, 23)], MARBLE, sy=.84); m.cone(16, 18.5, 13, 23, 34, BLUE, 20, eave=1); m.dome(16, 18.5, 1.9, 33.5, GOLD, 3)
+
+
+NIGHT = Mat("1c2248 232a56 2a3264 323c74 323c74")
 
 
 def infirmary(m):
@@ -272,11 +276,17 @@ def stairs(m, way):
             m.box(3, 0, 0, 13, 2 + k * 2.4, 10 - k * 2, STEP)
         for x in (1, 13):
             m.poly([(x, 0, 11), (x + 2, 0, 11), (x + 2, 13, 1.6), (x, 13, 1.6)], STONE); m.quad((x, 13, 0), (x + 2, 13, 0), (x + 2, 13, 1.6), (x, 13, 1.6), STONE)
+    elif way == "n":                                  # away from us, over the lip: only the treads show, lower ones darker
+        for k in range(4):
+            m.box(3, -k * 2 - 2, 0, 13, -k * 2, .1, STEPS_N[k])
+        for x in (1, 13):
+            m.box(x, -8, 0, x + 2, 1, 2, STONE)
     else:                                             # east: down to the right, a low wall on our side
         for k in range(5):
             m.box(k * 3, 3, 0, k * 3 + 3, 12, 7.8 - k * 1.8, STONE); m.box(k * 3, 3, 7.8 - k * 1.8, k * 3 + 3, 12.4, 8.8 - k * 1.8, STEP)
 
 
+STEPS_N = [Mat(" ".join([c] * 2)) for c in ("f4e8cc", "dccab0", "c4b09c", "a08c88")]
 STEP = Mat("5c4a5c 8a7474 b8a292 dccab0 f4e8cc fffaea")
 
 MODELS = {"HUT": (hut, 32, 32), "COTW": (cottage_w, 48, 32), "COTT": (cottage_t, 32, 48), "MANOR": (manor, 48, 48),

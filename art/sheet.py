@@ -17,7 +17,7 @@ x = y = rh = 0
 for i, (w, h, ox, oy, p, off) in enumerate(recs):
     if x + w * 2 > im.width:
         x, y, rh = 0, y + rh + 2, 0
-    q = (p + (snow and i < names.index("G2_MONSITE"))) * 16 if p != 255 else None
+    q = p + (13 if snow and i < names.index("G2_MONSITE") else 0) if not names[i].startswith(("G2_V_", "G2_C_", "G2_H_", "G2_S_")) else None
     for r in range(h):
         row, e, off = [], off + 1 + data[off], off + 1
         while off < e:

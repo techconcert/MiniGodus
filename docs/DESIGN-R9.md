@@ -22,7 +22,7 @@ camera stands still. Water moves about 3 times a second, villagers and shaman ma
 
 ## Art contract (`art/gen.py` writes `lib/gamecore/src/gfx2_art.h`)
 - `G2_SPR[id]` {w = width / 2, h, ox, oy, pal, off_hi}; rows packed one after the other from `G2_DATA[off_hi]`, see `pack_row` in `art/gen.py`;
-- Buildings in snow: no second sprite any more. A building's snowy palette follows its palette: draw with palette `pal + 1`.
+- Buildings in snow: no second sprite any more. A building's snowy palette follows its palette: colour v is `G2_PAL[pal + v]`, in snow `G2_PAL[pal + 13 + v]`.
 - Monuments: `G2_MON0..4` (pyramid, stone circle, great tree, obelisk, temple), finished, on a 48x48 footprint. Stages: 0 `G2_MONSITE`; 1 `G2_MONBASE`;
   2, 3, 4 = `G2_MONBASE`, then the finished sprite cut to its lowest 1/4, 1/2, 3/4, then the wooden `G2_SCAFF` over it; 5 finished.
 - Stairs: `G2_STAIRS_S/N/E`, west is east flipped. They lie over the edge between the two layers (see `stairs_at`).
