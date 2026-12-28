@@ -496,9 +496,12 @@ void gfx2_map(uint16_t* out, int wx0, int wy0, int s, const G2Shaman* sh) {
             if (x >= 0 && x < GC_W - 1 && y >= 0 && y < GC_STRIP_H) { out[y * GC_W + x] = FL[f][0]; out[y * GC_W + x + 1] = FL[f][1]; if (y + 1 < GC_STRIP_H) out[(y + 1) * GC_W + x] = g2_ramp(M_G3, 1); }
           }
       }
-      if (world_ramp_used(tx, ty)) {
-        int ns = (ty > 0 && world_walkable(tx, ty - 1) && MT_H(g_map[(ty - 1) * WM + tx]) != h) || (ty < WM - 1 && world_walkable(tx, ty + 1) && MT_H(g_map[(ty + 1) * WM + tx]) != h);
-        g2_spr(out, wx0, wy0, tx * GC_TILE, ty * GC_TILE, ns ? G2_RAMPNS : G2_RAMPEW);
+      for (int e = 0; e < 4; e++) {                // stairs lie over the edge they lead down (see stairs_at)
+        if (!stairs_at(tx, ty, e)) continue;
+        int px = tx * GC_TILE, py = ty * GC_TILE;
+        if (e == 2) g2_spr(out, wx0, wy0, px, py + GC_TILE, G2_STAIRS_S);
+        else if (e == 0) g2_spr(out, wx0, wy0, px, py, G2_STAIRS_N);
+        else g2_blit(out, wx0, wy0, e == 1 ? px + 8 : px - 9, py, G2_STAIRS_E, e == 3, 0, 0);
       }
     }
   // standing things, from the back row to the front row: everything on a row stands before everything behind it
@@ -561,61 +564,45 @@ void gfx2_map(uint16_t* out, int wx0, int wy0, int s, const G2Shaman* sh) {
 }
 
 // ---------------------------------------------------------------- the bars
-static void g2_panel(uint16_t* out, int bottom) {
-  static const uint16_t ROWS[16] = {0x4A72, 0x320E, 0x298C, 0x298C, 0x216B, 0x216B, 0x216B, 0x194A, 0x194A, 0x194A, 0x1909, 0x1909, 0x10E8, 0x10E8, 0x7A87, 0x0862};
-  for (int r = 0; r < 16; r++) {
-    uint16_t c = ROWS[r];
-    if (bottom) c = r == 0 ? 0x0862 : (r == 1 ? 0xBC28 : ROWS[r > 13 ? 12 : r]);
-    else if (r == 14) c = 0xBC28;
-    for (int x = 0; x < GC_W; x++) out[r * GC_W + x] = c;
-  }
-}
-
-static int g2_bit(const uint8_t* g, int x, int y) { return x >= 0 && y >= 0 && x < 5 && y < 7 && (GC_RD8(g + y) & (0x10 >> x)); }
-
-// The clock's own 5x7 letters at double size with smooth diagonals, a light-to-warm fade and a drop shadow.
-void g2_text(uint16_t* out, int x, int y, const char* s, uint16_t top, uint16_t low) {
-  for (int pass = 0; pass < 2; pass++)
-    for (int n = 0; s[n]; n++) {
-      char ch = s[n];
-      if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
-      if (ch < GC_FONT_FIRST || ch > GC_FONT_LAST) ch = '?';
-      const uint8_t* g = GC_FONT[ch - GC_FONT_FIRST];
-      for (int r = 0; r < 14; r++)
-        for (int c = 0; c < 10; c++) {
-          int gx = c >> 1, gy = r >> 1, ax = (c & 1) ? 1 : -1, ay = (r & 1) ? 1 : -1, on = g2_bit(g, gx, gy);
-          int h = g2_bit(g, gx + ax, gy), v = g2_bit(g, gx, gy + ay), h2 = g2_bit(g, gx - ax, gy), v2 = g2_bit(g, gx, gy - ay);
-          int lit = on || (h && v && !h2 && !v2);          // diagonals are filled in; stems keep their square corners (D is not an O)
-          if (!lit) continue;
-          int X = x + n * 12 + c + (pass == 0), Y = y + r + (pass == 0);
-          if (X >= 0 && X < GC_W && Y >= 0 && Y < GC_STRIP_H) out[Y * GC_W + X] = pass == 0 ? 0x0041 : (r < 6 ? top : low);
+// White on black, like the shipped bars, in a bold face with smoothed edges (4 greys). Digits all have one width, so the clock does not jitter.
+static int g2_glyph(char ch) { if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32); for (int i = 0; G2_FCHARS[i]; i++) if (G2_FCHARS[i] == ch) return i; return 41; }
+static int g2_text(uint16_t* out, int x, const char* s, int mid, uint16_t col) {      // out 0: only measures. Returns the x after the text
+  const uint8_t* bits = mid ? G2_FMID : G2_FBIG; const uint8_t* meta = mid ? G2_FMID_M : G2_FBIG_M;
+  for (; *s; s++) {
+    int g = g2_glyph(*s) * 3, w = GC_RD8(&meta[g]), off = GC_RD8(&meta[g + 1]) | (GC_RD8(&meta[g + 2]) << 8), bw = (w + 3) >> 2;
+    if (out)
+      for (int r = 0; r < 16; r++)
+        for (int c = 0; c < w; c++) {
+          int v = (GC_RD8(&bits[off + r * bw + (c >> 2)]) >> (6 - (c & 3) * 2)) & 3;
+          if (!v || x + c < 0 || x + c >= GC_W) continue;
+          uint16_t q = col;
+          if (v == 2) q = (uint16_t)(((col >> 1) & 0x7BEF) + ((col >> 3) & 0x18E3)); else if (v == 1) q = (uint16_t)((col >> 2) & 0x39E7);
+          out[r * GC_W + x + c] = q;
         }
-    }
+    x += w;
+  }
+  return x;
 }
 
 void gfx2_top(uint16_t* out, const G2Top* t) {
-  g2_panel(out, 0);
+  for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = 0;
   int x = 1;
   for (int k = 0; k < 2; k++) {
     g2_spr(out, 0, 0, x, 0, G2_ICON0 + t->icon[k]);
-    g2_text(out, x + 17, 0, t->num[k], 0xFFFF, 0xF71A);
-    x += 17 + str_len(t->num[k]) * 12 + 3;
+    x = g2_text(out, x + 17, t->num[k], 0, 0xFFFF) + 6;
   }
   static const uint8_t W[7] = {0, 1, 2, 3, 1, 4, 1};
   int id = (t->wx == GQ_W_CLEAR && t->night) ? 5 : (t->wx >= 0 && t->wx < 7 ? W[t->wx] : 1);
-  g2_spr(out, 0, 0, t->tx - 17, 0, G2_WX0 + id);
-  g2_text(out, t->tx, 0, t->temp, 0xFFFF, 0xF71A);
-  g2_text(out, t->cx, 0, t->clock, 0xFFF6, 0xFE6C);
+  int cx = GC_W - 2 - g2_text(0, 0, t->clock, 0, 0), w = 17 + g2_text(0, 0, t->temp, 0, 0);
+  int gap = cx - x - w, tx = cx - w - (gap > 24 ? 14 : gap / 2);
+  g2_spr(out, 0, 0, tx, 0, G2_WX0 + id);
+  g2_text(out, tx + 17, t->temp, 0, 0xFFFF);
+  g2_text(out, cx, t->clock, 0, 0xFFFF);
 }
 
 void gfx2_band(uint16_t* out, const char* s) {
-  g2_panel(out, 1);
-  int len = str_len(s), w = len * 12, x = (GC_W - w) / 2;
-  if (len > 19) { draw_text(out, 0, (GC_W - len * 6) / 2 < 2 ? 2 : (GC_W - len * 6) / 2, 5, s, 0xFFFF, 1, 1); return; }
-  g2_text(out, x, 2, s, 0xFFFF, 0xF71A);
-  for (int k = 0; k < 2; k++) {                    // a small gold diamond at each side when there is room
-    int cx = k ? GC_W - x + 9 : x - 11;
-    if (x < 20) break;
-    for (int dy = -3; dy <= 3; dy++) for (int dx = -3; dx <= 3; dx++) if (iab(dx) + iab(dy) <= 3) out[(8 + dy) * GC_W + cx + dx] = iab(dx) + iab(dy) == 3 ? 0xA346 : 0xFE6A;
-  }
+  for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = 0;
+  int w = g2_text(0, 0, s, 0, 0), mid = w > GC_W - 4;
+  if (mid) w = g2_text(0, 0, s, 1, 0);
+  g2_text(out, (GC_W - w) / 2, s, mid, 0xFFFF);
 }

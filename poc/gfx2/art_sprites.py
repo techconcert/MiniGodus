@@ -592,20 +592,31 @@ def animal(kind, f):
     return c
 
 
-def ramp_art(ew):
-    c = Cv(16, 20, 0, -3)
-    if not ew:
-        for k in range(5):
-            y = 1 + k * 4
-            w = 10 + (k > 2)
-            c.rect(3 - (k > 3), y - 1, w + (k > 3) * 1, 2, lambda i, j: ramp(STEP, 4.6 - (i > 9)))
-            c.rect(3 - (k > 3), y + 1, w + (k > 3) * 1, 2, lambda i, j, y=y: ramp(STEP, 2.6 - (i > 9) - (j == y + 2)))
-        for y in range(1, 19):
-            c.px(1, y, WOOD[4] if y % 5 else WOOD[5]); c.px(14, y, WOOD[2])
-    else:
+def stairs(way):
+    """Steps over the edge of a terrace. The origin is the edge: s down towards us, n down and away, e down to the right."""
+    if way == "s":                              # from 3 above the edge down over the cliff face
+        c = Cv(16, 17, 0, -4)
         for k in range(4):
-            x = k * 4
-            c.rect(x, 5, 3, 12, lambda i, j, x=x: ramp(STEP, 4.6 - (j > 12))); c.rect(x + 3, 5, 1, 12, STEP[2]); c.rect(x, 17, 4, 1, STEP[1])
+            y, a = 1 + k * 3 + (k > 1), 3 - k // 2
+            c.rect(a, y, 16 - 2 * a, 2, lambda i, j, a=a: ramp(STEP, 5.4 - k * .35 - (i > 11) * .8))
+            c.rect(a, y + 2, 16 - 2 * a, 2, lambda i, j: ramp(STEP, 2 - (i > 11) - (k > 1) * .5))
+        for x, v in ((1, 4), (14, 2)):          # low walls at both sides
+            c.rect(x, 0, 2 if x == 1 else 1, 15, ramp(STONE, v)); c.rect(x, 0, 2 if x == 1 else 1, 1, STONE[5])
+        c.shadow_poly([(2, 14), (16, 14), (16, 16), (3, 16)])
+    elif way == "n":                            # the far side of a terrace: the steps sink away behind the edge
+        c = Cv(16, 14, 0, -10)
+        for k in range(4):
+            y, a = 9 - k * 3, 2 + (k > 1)
+            c.rect(a, y, 16 - 2 * a, 3, lambda i, j, y=y: ramp(STEP, 5 - k * 1.05 - (j == y) * 1.3 - (i > 11) * .5))
+        for x, v in ((1, 4), (14, 2)):
+            c.rect(x, 1, 1, 12, ramp(STONE, v))
+    else:                                       # sideways: each tread is lower than the last, its riser in the light behind it
+        c = Cv(18, 20, 0, 0)
+        for k in range(4):
+            x, y = 1 + k * 4, 2 + k * 2
+            c.rect(x, y, 4, 10, lambda i, j, x=x: ramp(STEP, 5.2 - k * .4 - (i == x + 3) * 2.2))
+            c.rect(x, y + 10, 4, 7 - k * 2 if k < 3 else 2, ramp(STEP, 1.6 - k * .2))
+        c.shadow_poly([(2, 18), (17, 17), (18, 19), (4, 20)])
     return c
 
 

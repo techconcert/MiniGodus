@@ -289,7 +289,7 @@ add("FENCEH", A.fence(0)); add("FENCEV", A.fence(1))
 for k in range(3):
     for f in range(2):
         add(f"ANIMAL{k}{f}", A.animal(k, f))
-add("RAMPNS", A.ramp_art(0)); add("RAMPEW", A.ramp_art(1))
+add("STAIRS_S", A.stairs("s")); add("STAIRS_N", A.stairs("n")); add("STAIRS_E", A.stairs("e"))
 add("STAFF", A.staff())
 for k in range(3):
     add(f"SMOKE{k}", A.smoke(k))
@@ -351,6 +351,25 @@ for h in ("straw", "cap", "scarf"):
         people(f"H_{h}_{d}", A.HATS[h][d], {"o": 1, "l": 11, "L": 12})
 for d in "dus":
     people(f"S_{d}", A.SHAM[d], A.SIDX)
+
+# ------------------------------------------------------------------ the letters of the bars: Inter Bold (SIL Open Font License), 4 greys, 14 px capitals
+from PIL import Image, ImageDraw, ImageFont
+CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ:-.,!?/' "
+for tag, px, weight in (("BIG", 19, "Bold"), ("MID", 15, "Bold")):
+    f = ImageFont.truetype(f"/usr/share/fonts/opentype/inter/Inter-{weight}.otf", px)
+    asc = f.getbbox("H")
+    bits, meta = [], []
+    digit = max(round(f.getlength(ch)) for ch in "0123456789")
+    for ch in CHARS:
+        adv = digit if ch.isdigit() else max(1, round(f.getlength(ch)))
+        im = Image.new("L", (adv, 16), 0)
+        ImageDraw.Draw(im).text(((adv - f.getlength(ch)) / 2 if ch.isdigit() else 0, 14 - asc[3] if px > 16 else 13 - asc[3]), ch, 255, font=f)
+        meta += [adv, len(bits) & 255, len(bits) >> 8]
+        for y in range(16):
+            row = [min(3, (im.getpixel((x, y)) + 26) // 72) for x in range(adv)] + [0] * (-adv % 4)
+            bits += [(row[i] << 6) | (row[i + 1] << 4) | (row[i + 2] << 2) | row[i + 3] for i in range(0, len(row), 4)]
+    table(f"G2_F{tag}", "uint8_t", bits, "letters"); table(f"G2_F{tag}_M", "uint8_t", meta, "letters")
+out.append(f'static const char G2_FCHARS[] = "{CHARS}";')
 
 table("G2_DATA", "uint8_t", data, "sprites")
 table("G2_PAL", "uint16_t", [v for p in pals for v in p], "sprites")
