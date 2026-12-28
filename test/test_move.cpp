@@ -82,7 +82,7 @@ static void test_ramp_drawn() {
     if (mode == 2) gc_debug(GQ_DBG_WEATHER, GQ_W_CLEAR);
     gc_tick(100);
     world_set_ramp(23, 10, 1);                                // the higher tile above the cliff
-    int px = 23 * 16 - 250, py = 10 * 16 - 100 + 16;
+    int px = 23 * 16 - 250, py = 10 * 16 - 100 + 16 + 11;     // the staircase lies over the edge, 11 px below the top of the higher tile
     render_screen();
     static uint16_t with[240 * 240];
     std::memcpy(with, s_shot, sizeof with);
@@ -91,6 +91,7 @@ static void test_ramp_drawn() {
     int diff = tile_diff(with, s_shot, px, py);
     std::printf("ramp drawn (mode %d): %d of 256 pixels differ from the bare cliff\n", mode, diff);
     CHECK(diff >= 60);
+    CHECK(tile_diff(with, s_shot, px, 11 * 16 - 100 + 16) >= 60);        // and it covers the cliff face, which is drawn on the LOWER tile (r8 left it bare)
     long sum = 0;
     for (int y = py; y < py + 16; y++) for (int x = px; x < px + 16; x++) { uint16_t c = with[y * 240 + x]; sum += ((c >> 11) & 31) + ((c >> 5) & 63) / 2 + (c & 31); }
     static long day_sum = 0;

@@ -712,17 +712,25 @@ static void blit8(uint16_t* out, int y0, int x, int y, const uint8_t* ic) {
 static const uint8_t TUNIC[R_COUNT] = {4, 15, 3, 8, 12, 6, 13, 10, 9, 7};
 static const int8_t TOOL[R_COUNT] = {-1, 0, 1, 2, 3, 4, 5, 6, -1, -1};     // GC_TOOLS cell by role
 
+// 1 if stairs lead from tile (x, y) one layer DOWN over its edge e (0 north, 1 east, 2 south, 3 west)
+static int stairs_at(int x, int y, int e) {
+  static const int8_t D[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+  int nx = x + D[e][0], ny = y + D[e][1];
+  if (x < 0 || y < 0 || x >= WM || y >= WM || nx < 0 || ny < 0 || nx >= WM || ny >= WM) return 0;
+  if (e != 2 && stairs_at(x, y, 2)) return 0;       // at a corner one staircase is enough: the one we see best
+  return (world_ramp(x, y) || world_ramp(nx, ny)) && MT_H(g_map[y * WM + x]) == MT_H(g_map[ny * WM + nx]) + 1 && world_walkable(x, y) && world_walkable(nx, ny);
+}
+
 void village_draw(uint16_t* out, int wx0, int wy0) {
-  // ramps (r7): every ramp tile that joins two layers, a staircase across the way (north-south) or along it (east-west)
-  for (int ty = wy0 >> 4; ty <= (wy0 + GC_STRIP_H - 1) >> 4 && ty < WM; ty++) {
-    if (ty < 0) continue;
-    for (int tx = wx0 >> 4; tx <= (wx0 + GC_W - 1) >> 4 && tx < WM; tx++) {
-      if (tx < 0 || !world_ramp_used(tx, ty)) continue;
-      int h = MT_H(g_map[ty * WM + tx]), ns = 0;
-      if ((ty > 0 && world_walkable(tx, ty - 1) && MT_H(g_map[(ty - 1) * WM + tx]) != h) || (ty < WM - 1 && world_walkable(tx, ty + 1) && MT_H(g_map[(ty + 1) * WM + tx]) != h)) ns = 1;
-      blit_sprite(out, wy0, tx * GC_TILE - wx0, ty * GC_TILE, GC_VILLAGE(VA_RAMP + (ns ? 0 : 1)), 0, 0, g_wpal);
-    }
-  }
+  // ramps: a staircase lies over the edge between the two layers it joins, not on the ramp tile (that is mostly the higher tile, while the
+  // cliff face is drawn on the lower one: up to r8 the stairs stood on the flat ground above the cliff)
+  for (int ty = (wy0 >> 4) - 1; ty <= ((wy0 + GC_STRIP_H - 1) >> 4) + 1; ty++)
+    for (int tx = (wx0 >> 4) - 1; tx <= ((wx0 + GC_W - 1) >> 4) + 1; tx++)
+      for (int e = 0; e < 4; e++) {
+        if (!stairs_at(tx, ty, e)) continue;
+        static const int8_t OX[4] = {0, 8, 0, -8}, OY[4] = {-10, 0, 11, 0};
+        blit_sprite(out, wy0, tx * GC_TILE + OX[e] - wx0, ty * GC_TILE + OY[e], GC_VILLAGE(VA_RAMP + (e & 1)), 0, 0, g_wpal);
+      }
   draw_forest_ground(out, wx0, wy0);
   // buildings
   for (int b = 0; b < MAXB; b++) {
