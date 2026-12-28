@@ -593,7 +593,6 @@ void world_render(int s, uint16_t* out) {
     G2Shaman g = shaman_view();
     gfx2_map(out, s_cam_x, s_cam_y + (s - 1) * GC_STRIP_H, s, &g);
   }
-  gc_apply_depth(out);
 }
 
 // ----------------------------------------------------------------------- environment API

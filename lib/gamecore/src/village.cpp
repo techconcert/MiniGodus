@@ -672,8 +672,9 @@ static int stairs_raw(int x, int y, int e) {
   static const int8_t D[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
   int nx = x + D[e][0], ny = y + D[e][1];
   if (x < 0 || y < 0 || x >= WM || y >= WM || nx < 0 || ny < 0 || nx >= WM || ny >= WM) return 0;
+  if (MT_H(g_map[y * WM + x]) != MT_H(g_map[ny * WM + nx]) + 1) return 0;        // the cheap test first: the renderer asks for every tile
   if (e != 2 && stairs_raw(x, y, 2)) return 0;       // at a corner one staircase is enough: the one we see best
-  return (world_ramp(x, y) || world_ramp(nx, ny)) && MT_H(g_map[y * WM + x]) == MT_H(g_map[ny * WM + nx]) + 1 && world_walkable(x, y) && world_walkable(nx, ny);
+  return (world_ramp(x, y) || world_ramp(nx, ny)) && world_walkable(x, y) && world_walkable(nx, ny);
 }
 // 1 if a flight up or down (north/south) touches the tile
 static int stairs_ns(int x, int y) { return stairs_raw(x, y, 0) || stairs_raw(x, y, 2) || stairs_raw(x, y - 1, 2) || stairs_raw(x, y + 1, 0); }

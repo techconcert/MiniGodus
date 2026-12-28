@@ -81,8 +81,11 @@ static uint16_t make_colour(uint16_t c) {
 }
 
 // Colour depth. The text colours of the safe mode screen and the test scene get the curve through their palette; the game picture is painted in
-// its own colours and gets the curve pixel by pixel, from three small tables.
-static uint8_t s_cr[32], s_cg[64], s_cb[32];
+// its own colours and gets the curve pixel by pixel. The three small tables give the bits of the finished pixel, already in the byte order of the
+// display, so that curve and byte swap are one pass over the strip.
+static uint16_t s_cr[32], s_cg[64], s_cb[32];
+
+static inline uint16_t swapped(uint32_t c) { return (uint16_t)(g_swap ? (c << 8) | (c >> 8) : c); }
 
 void build_palettes(void) {
   for (int i = 0; i < 16; i++) {
@@ -95,15 +98,16 @@ void build_palettes(void) {
 #if GQ_TEST_SCENE
   g_pal[0] = 0;
 #endif
-  for (int i = 0; i < 32; i++) s_cr[i] = s_cb[i] = (uint8_t)curve(i, 31);
-  for (int i = 0; i < 64; i++) s_cg[i] = (uint8_t)curve(i, 63);
+  for (int i = 0; i < 32; i++) { int v = curve(i, 31); s_cr[i] = swapped((uint32_t)v << 11); s_cb[i] = swapped((uint32_t)v); }
+  for (int i = 0; i < 64; i++) s_cg[i] = swapped((uint32_t)curve(i, 63) << 5);
 }
 
-static inline uint32_t deepen(uint32_t c) { return (uint32_t)((s_cr[c >> 11] << 11) | (s_cg[(c >> 5) & 63] << 5) | s_cb[c & 31]); }
-
-void gc_apply_depth(uint16_t* out) {
-  if (!g_depth) return;
-  for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = (uint16_t)deepen(out[i]);
+// The last pass over a strip: colour depth (deep: the game picture) and byte swap.
+static void finish_strip(uint16_t* out, int deep) {
+  if (deep && g_depth)
+    for (int i = 0; i < GC_STRIP_PIXELS; i++) { uint32_t c = out[i]; out[i] = (uint16_t)(s_cr[c >> 11] | s_cg[(c >> 5) & 63] | s_cb[c & 31]); }
+  else if (g_swap)
+    for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = swapped(out[i]);
 }
 
 extern "C" void gc_set_depth(int percent) {
@@ -413,6 +417,5 @@ extern "C" void gc_render_strip(int s, uint16_t* out) {
   else if (g_scene == GC_SCENE_TEST) test_render(s, out);
 #endif
   else info_render(s, out);
-  if (g_swap)
-    for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = (uint16_t)((out[i] << 8) | (out[i] >> 8));
+  finish_strip(out, g_scene == GC_SCENE_VILLAGE);
 }

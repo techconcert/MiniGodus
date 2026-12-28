@@ -8,12 +8,14 @@
   #define GC_ROM_ATTR PROGMEM
   #define GC_RD8(p)  pgm_read_byte(p)
   #define GC_RD16(p) pgm_read_word(p)
+  #define GC_RD32(p) pgm_read_dword(p)
 #else
   #include <stdint.h>
   #include <stddef.h>
   #define GC_ROM_ATTR
   #define GC_RD8(p)  (*(const uint8_t*)(p))
   #define GC_RD16(p) (*(const uint16_t*)(p))
+  #define GC_RD32(p) (*(const uint32_t*)(p))
 #endif
 
 // The display-test scene (colour bars, walking hero, FPS) is only compiled where asked for:

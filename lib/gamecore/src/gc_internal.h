@@ -51,7 +51,6 @@ void render_ground_row(uint16_t* out, int s, uint8_t water_frame);
 
 // ---- the MiniGodus scene (godus.cpp) ----
 void build_palettes(void);
-void gc_apply_depth(uint16_t* out);                // the colour depth curve over one finished strip of the game picture
 void world_init(uint32_t seed);
 void world_tick(uint32_t dt);
 void world_render(int s, uint16_t* out);
