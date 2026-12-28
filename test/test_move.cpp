@@ -99,6 +99,59 @@ static void test_ramp_drawn() {
   }
 }
 
+// Stairs on all four sides of a terrace: the flight lies on the lower tile with its top step at the edge. Two parallel east-west flights next to
+// each other show only one, but a ramp tile is never left without any.
+struct Box { int x0, y0, x1, y1, n; };
+static Box diff_box(const uint16_t* a, const uint16_t* b) {
+  Box r = {240, 240, -1, -1, 0};
+  for (int y = 16; y < 224; y++) for (int x = 0; x < 240; x++) if (a[y * 240 + x] != b[y * 240 + x]) {
+    r.n++; if (x < r.x0) r.x0 = x; if (x > r.x1) r.x1 = x; if (y < r.y0) r.y0 = y; if (y > r.y1) r.y1 = y;
+  }
+  return r;
+}
+static void test_stairs_sides() {
+  enum { CX = 230, CY = 80 };
+  gc_init(GC_SCENE_VILLAGE, 99, 0);
+  gc_set_clock(12, 0, 1);
+  for (int y = 2; y < 20; y++) for (int x = 14; x < 31; x++) set_tile(x, y, 4);
+  for (int y = 8; y < 13; y++) for (int x = 19; x < 25; x++) set_tile(x, y, 5);
+  for (int i = 0; i < WM * WM / 8; i++) g_ramp[i] = 0;
+  gc_debug(GQ_DBG_SET_CAM, CX + 1024 * CY);
+  gc_tick(100);
+  static uint16_t bare[240 * 240];
+  render_screen();
+  std::memcpy(bare, s_shot, sizeof bare);
+  struct Side { const char* name; int x, y, e; } const S[4] = {{"north", 21, 8, 0}, {"east", 24, 10, 1}, {"south", 22, 12, 2}, {"west", 19, 10, 3}};
+  for (const Side& s : S) {
+    world_set_ramp(s.x, s.y, 1);
+    render_screen();
+    world_set_ramp(s.x, s.y, 0);
+    Box b = diff_box(bare, s_shot);
+    int px = s.x * 16 - CX, py = s.y * 16 - CY + 16;          // the higher tile on the screen
+    std::printf("stairs %s: %d pixels, x %d..%d y %d..%d (higher tile at %d,%d)\n", s.name, b.n, b.x0, b.x1, b.y0, b.y1, px, py);
+    CHECK(b.n >= 60);
+    if (s.e == 0) { CHECK(b.y1 >= py - 3 && b.y1 <= py + 4 && b.y0 >= py - 12 && b.x0 >= px && b.x1 < px + 16); }
+    if (s.e == 2) { CHECK(b.y0 >= py + 2 && b.y0 <= py + 16 && b.y1 >= py + 24 && b.y1 <= py + 34 && b.x0 >= px - 1 && b.x1 < px + 23); }      // (shadow on the right) the edge is at py + 16
+    if (s.e == 1) { CHECK(b.x0 >= px + 14 && b.x0 <= px + 18 && b.x1 <= px + 33 && b.y0 >= py - 8 && b.y1 < py + 22); }
+    if (s.e == 3) { CHECK(b.x1 <= px + 1 && b.x1 >= px - 3 && b.x0 >= px - 17 && b.y0 >= py - 8 && b.y1 < py + 22); }
+  }
+  // two ramps one below the other on the east edge; the lower ramp tile has a second way (a flight from the tile south of it, one layer higher)
+  int px = 24 * 16 - CX + 16, py = 11 * 16 - CY + 16;
+  for (int covered = 0; covered < 2; covered++) {
+    set_tile(24, 12, covered ? 6 : 5);
+    render_screen();
+    static uint16_t ref[240 * 240];
+    std::memcpy(ref, s_shot, sizeof ref);
+    world_set_ramp(24, 10, 1); world_set_ramp(24, 11, 1);
+    render_screen();
+    world_set_ramp(24, 10, 0); world_set_ramp(24, 11, 0);
+    int n = 0;
+    for (int y = py + 6; y < py + 12; y++) for (int x = px + 1; x < px + 15; x++) if (ref[y * 240 + x] != s_shot[y * 240 + x]) n++;
+    std::printf("parallel flights, lower ramp %s: %d pixels of a second flight\n", covered ? "with another way" : "with no other way", n);
+    if (covered) CHECK(n == 0); else CHECK(n >= 30);
+  }
+}
+
 // an r6 saved game has no ramp bits (the list of the last 10 ramps stands where they are): it loads, the village is cut free at once
 static void test_old_save() {
   static uint8_t buf[GC_SAVE_TOTAL];
@@ -123,6 +176,7 @@ static void test_old_save() {
 int main() {
   test_ramp_rules();
   test_ramp_drawn();
+  test_stairs_sides();
   test_old_save();
   int seeds = 20, days = 20;
   if (const char* e = std::getenv("MOVE_SEEDS")) seeds = std::atoi(e);
