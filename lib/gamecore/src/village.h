@@ -23,7 +23,6 @@ void village_minute(int minute, int night);        // the clock moved on by one 
 void village_arc(int minute);                      // phase end checks (the end of the village, of the worship day); also after a clock jump
 void village_new_day(int night);                   // midnight: ageing, births
 void village_tick(uint32_t dt, int night);         // movement, animation
-void village_draw(uint16_t* out, int wx0, int wy0);
 int  village_stat(int which);                      // GQ_Q_* style numbers, see village.cpp
 void village_unpack(const uint8_t* p);             // r4/r5 saved game (128 bytes of GqSave.reserved); total: any bytes leave a valid village
 // r6 full save: village_pack_part(k) writes part k (k >= 1) of the saved game (see save.cpp for the layout), village_unpack_part(k) reads it back
@@ -52,7 +51,6 @@ int shaman_waiting(void);                                // 1 while the project 
 const char* shaman_label(void);                         // "DIGGING POND" ..., 0 when idle
 int  shaman_pers(void);
 int  shaman_cast_dir(void);                             // +1 raising, -1 lowering, 0 clearing an object
-void village_mark_tile(int tx, int ty);
 
 // weather, r5 (nature.inc.h inside village.cpp); godus.cpp ticks it and draws it over the map
 void weather_tick(uint32_t dt, int night);

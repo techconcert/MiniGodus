@@ -250,6 +250,7 @@ int main(int argc, char** argv) {
     }
   }
   for (int i = 0; i < ticks * 4; i++) gc_tick(250);
+  for (int i = 0; i < 90; i++) gc_tick(16);      // let the villagers glide to their tiles
   static uint16_t strip[GC_STRIP_PIXELS];
   int W = map ? 512 : 240, H = map ? 512 : 240;
   std::vector<unsigned char> img((size_t)W * H * 3, 0);

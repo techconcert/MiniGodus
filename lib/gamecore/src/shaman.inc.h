@@ -369,7 +369,6 @@ static void demolish(int b) {
   int w, h;
   bdims(b, &w, &h);
   for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) world_set_built(B[b].x + i, B[b].y + j, 0);
-  mark_tile(B[b].x, B[b].y);
   B[b].tp = 0xFF;
 }
 
@@ -388,7 +387,6 @@ static int lay_site(int tp, int var, int x, int y, int site) {
   B[slot].x = (uint8_t)x; B[slot].y = (uint8_t)y; B[slot].tp = (uint8_t)(tp | (var << 4) | (site ? SITE : 0)); B[slot].st = 0;
   if (!site && tp == B_PEN) B[slot].st = 2;
   for (int i = 0; i < 3; i++) if (s_plot[i][0] != 255 && x < s_plot[i][0] + 3 && x + w > s_plot[i][0] && y < s_plot[i][1] + 3 && y + h > s_plot[i][1]) s_plot[i][0] = s_plot[i][1] = 255;
-  for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) mark_tile(x + i, y + j);
   s_roles_dirty = 1;
   rebuild_homes();
   return slot;
@@ -625,7 +623,6 @@ static void access_free(void) {
     if (!found) break;
     world_set_ramp(rx, ry, 1);
   }
-  quarts_rebuild(0, 0, WM - 1, WM - 1);
 }
 
 // A new village on land from which no shore can be walked to (cliffs of two layers or more all round): a well, finished, beside the green
@@ -653,7 +650,6 @@ static void finish_project(void) {
     for (int j = 0; j < p.h && fish < 2; j++)
       for (int i = 0; i < p.w && fish < 2; i++)
         if ((i + j) % 2 == 0 && hh(p.x + i, p.y + j) <= 1) { uint8_t& b = g_map[(p.y + j) * WM + p.x + i]; b = (uint8_t)((b & 0x3F) | (OB_BUSH << 6)); fish++; }
-    for (int j = 0; j < p.h; j++) for (int i = 0; i < p.w; i++) mark_tile(p.x + i, p.y + j);
     s_ponds++;
     return;
   }
@@ -747,8 +743,6 @@ static void apply_tile(int x, int y, int d, int free_cost) {
     world_set_height(x, y, t + d);
     if (t + d <= 1) world_clear_object(x, y);
   }
-  quarts_rebuild(x, y, x, y);
-  mark_tile(x, y);
 }
 
 void shaman_apply(void) {
@@ -763,7 +757,6 @@ void shaman_apply(void) {
       B[b].st++;
       s_mon_day = G.s.day;
       if (B[b].st == 5) s_built_tot++;
-      for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) mark_tile(B[b].x + i, B[b].y + j);
     }
     P.ops++;
     return;

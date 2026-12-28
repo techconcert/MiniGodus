@@ -2,18 +2,12 @@
 // The MiniGodus scene itself is in godus.cpp.
 // Rules for the core: no heap, no libc, no floating point (keeps it small and
 // identical on the ESP8266 and in the WebAssembly preview).
-#define GC_ASSETS_DEFINE 1   // this file owns the tile, sprite, item and font tables (assets_gen.h)
+#define GC_ASSETS_DEFINE 1   // this file owns the palette and font tables (assets_gen.h)
 #include "gc_internal.h"
 #include "world.h"
+#include "gfx2.h"
 
-#if GQ_TEST_SCENE      // the flat tile map of the display test only; the world scene uses g_map (world.cpp)
-uint8_t  g_ground[GC_ROWS][GC_COLS];
-uint8_t  g_obj[GC_ROWS][GC_COLS];
-#endif
-uint16_t g_pal[16];
-uint16_t g_wpal[16];    // world palette of the current climate
-uint16_t g_act[16];     // palette for actors and items (wash and tint, no season remap)
-uint16_t g_ui[16];
+uint16_t g_ui[16];      // text of the safe mode screen
 uint32_t g_dirty;
 char     g_status[4][32];
 int      g_hour, g_min, g_clock_valid;
@@ -24,8 +18,7 @@ static uint32_t g_rng = 1;
 
 #if GQ_TEST_SCENE
 // test scene state
-struct TestHero { int16_t x, y; uint8_t dir, step, moved; };
-static TestHero g_th;
+static G2Shaman g_th;       // the figure that walks round
 static uint32_t g_move_acc;
 static int      g_wp;
 static uint8_t  g_water_frame;
@@ -80,14 +73,27 @@ static uint16_t make_colour(uint16_t c) {
   return (uint16_t)((curve(r, 31) << 11) | (curve(g, 63) << 5) | curve(b, 31));
 }
 
-// Palette pipeline: base palette -> colour depth curve. (GeekQuest's day tint and season remap are not used yet.)
+// Colour depth. The text colours of the safe mode screen get the curve through their palette; the game and test pictures are painted in
+// their own colours and gets the curve pixel by pixel. The three small tables give the bits of the finished pixel, already in the byte order of the
+// display, so that curve and byte swap are one pass over the strip.
+static uint16_t s_cr[32], s_cg[64], s_cb[32];
+
+static inline uint16_t swapped(uint32_t c) { return (uint16_t)(g_swap ? (c << 8) | (c >> 8) : c); }
+
 void build_palettes(void) {
-  for (int i = 0; i < 16; i++) {
-    g_ui[i] = g_act[i] = g_pal[i] = make_colour(GC_RD16(&GC_PALETTE[i]));
-    g_wpal[i] = make_colour(GC_RD16(&GC_WPAL[g_world.climate < CL_COUNT ? g_world.climate : 0][i]));
-  }
-  g_pal[0] = g_ui[0] = g_act[0] = g_wpal[0] = 0;
-  quarts_palette(g_wpal);
+  for (int i = 0; i < 16; i++) g_ui[i] = make_colour(GC_RD16(&GC_PALETTE[i]));
+  g_ui[0] = 0;
+  for (int i = 0; i < 32; i++) { int v = curve(i, 31); s_cr[i] = swapped((uint32_t)v << 11); s_cb[i] = swapped((uint32_t)v); }
+  for (int i = 0; i < 64; i++) s_cg[i] = swapped((uint32_t)curve(i, 63) << 5);
+}
+
+// The last pass over a strip: colour depth (deep: the game picture) and byte swap.
+static inline uint16_t deepen(uint32_t c) { return (uint16_t)(s_cr[c >> 11] | s_cg[(c >> 5) & 63] | s_cb[c & 31]); }
+GC_HOT static void finish_strip(uint16_t* out, int deep) {
+  if (deep && g_depth)
+    for (int i = 0; i < GC_STRIP_PIXELS; i += 2) { uint32_t a = out[i], b = out[i + 1]; out[i] = deepen(a); out[i + 1] = deepen(b); }
+  else if (g_swap)
+    for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = swapped(out[i]);
 }
 
 extern "C" void gc_set_depth(int percent) {
@@ -100,44 +106,6 @@ extern "C" void gc_set_depth(int percent) {
 }
 
 // --------------------------------------------------------------- drawing
-gc_cell sheet_cell(int sheet, int cell) {
-  if (cell < 0) cell = 0;
-  if (sheet == SH_CHARS) return GC_CHARS(cell < GC_CHARS_COUNT ? cell : 0);
-  if (sheet == SH_ITEMS) return GC_ITEMS(cell < GC_ITEMS_COUNT ? cell : 0);
-  return GC_TILES(cell < GC_TILES_COUNT ? cell : 0);
-}
-
-void blit_tile(uint16_t* out, int x, gc_cell tile, int transparent) {
-  for (int r = 0; r < 16; r++) {
-    uint16_t* dst = out + r * GC_W + x;
-    const uint8_t* src = GC_ROWTAB[GC_RD16(&tile[r])];
-    for (int b = 0; b < 8; b++) {
-      uint8_t v = GC_RD8(src + b);
-      uint8_t p0 = v >> 4, p1 = v & 15;
-      if (!transparent || p0) dst[0] = g_pal[p0];
-      if (!transparent || p1) dst[1] = g_pal[p1];
-      dst += 2;
-    }
-  }
-}
-
-void blit_sprite(uint16_t* out, int y0, int sx, int sy, gc_cell cell, int flip, const uint8_t* remap, const uint16_t* pal) {
-  for (int r = 0; r < 16; r++) {
-    int py = sy + r - y0;
-    if (py < 0 || py >= GC_STRIP_H) continue;
-    const uint8_t* src = GC_ROWTAB[GC_RD16(&cell[r])];
-    for (int c = 0; c < 16; c++) {
-      int px = sx + (flip ? 15 - c : c);
-      if (px < 0 || px >= GC_W) continue;
-      uint8_t v = GC_RD8(src + (c >> 1));
-      uint8_t p = (c & 1) ? (v & 15) : (v >> 4);
-      if (!p) continue;
-      if (remap) p = remap[p];
-      out[py * GC_W + px] = pal[p];
-    }
-  }
-}
-
 void fill_rect(uint16_t* out, int y0, int x, int y, int w, int h, uint16_t c) {
   int ya = y - y0, yb = ya + h;
   if (ya < 0) ya = 0;
@@ -176,55 +144,13 @@ void draw_text(uint16_t* out, int y0, int x, int y, const char* s, uint16_t c, i
   }
 }
 
-#if GQ_TEST_SCENE
-void render_ground_row(uint16_t* out, int s, uint8_t water_frame) {
-  for (int tx = 0; tx < GC_COLS; tx++) {
-    uint8_t g = g_ground[s][tx];
-    if (g == T_WATER && water_frame) g = T_WATER2;
-    blit_tile(out, tx * GC_TILE, GC_TILES(g), 0);
-    uint8_t o = g_obj[s][tx];
-    if (o != T_NONE) blit_tile(out, tx * GC_TILE, GC_TILES(o), 1);
-  }
-}
-#endif
-
 // ------------------------------------------------------------ test scene
 #if GQ_TEST_SCENE
-static void build_test_map() {
-  for (int y = 0; y < GC_ROWS; y++)
-    for (int x = 0; x < GC_COLS; x++) {
-      uint32_t r = gc_rnd() % 10;
-      g_ground[y][x] = r < 6 ? T_GRASS : (r < 9 ? T_TUFT : T_FLOWER);
-      g_obj[y][x] = T_NONE;
-    }
-  for (int i = 2; i <= 12; i++) {
-    g_ground[2][i] = g_ground[12][i] = T_PATH;
-    g_ground[i][2] = g_ground[i][12] = T_PATH;
-  }
-  for (int y = 6; y <= 8; y++)
-    for (int x = 6; x <= 8; x++) g_ground[y][x] = T_WATER;
-  static const uint8_t trees[][2] = {
-    {1, 4}, {1, 7}, {1, 10}, {13, 1}, {13, 4}, {13, 9}, {13, 13},
-    {4, 0}, {8, 0}, {11, 14}, {5, 14}, {4, 4}, {10, 10}, {4, 10}
-  };
-  for (unsigned i = 0; i < sizeof(trees) / sizeof(trees[0]); i++)
-    g_obj[trees[i][0]][trees[i][1]] = T_TREE;
-  g_obj[10][4] = T_ROCK;
-  g_obj[5][9] = T_ROCK;
-  g_obj[9][13] = T_ROCK;
-}
-
-static const int16_t WAYPOINTS[][2] = {
-  {2 * 16, 2 * 16}, {12 * 16, 2 * 16}, {12 * 16, 12 * 16}, {2 * 16, 12 * 16}
-};
+static const uint8_t WAYPOINTS[][2] = {{32, 32}, {192, 32}, {192, 192}, {32, 192}};
 #define WP_COUNT 4
 
 static void test_init() {
-  build_test_map();
-  g_th.x = WAYPOINTS[0][0];
-  g_th.y = WAYPOINTS[0][1];
-  g_th.dir = DIR_RIGHT;
-  g_th.step = g_th.moved = 0;
+  g_th = G2Shaman{WAYPOINTS[0][0], WAYPOINTS[0][1], DIR_RIGHT, 1, 0, 0, 0, -1, 0, 0, 0};
   g_wp = 1;
   g_move_acc = g_water_acc = 0;
   g_water_frame = 0;
@@ -236,21 +162,16 @@ static void test_tick(uint32_t dt_ms) {
     g_move_acc -= 25;
     int tx = WAYPOINTS[g_wp][0], ty = WAYPOINTS[g_wp][1];
     if (g_th.x == tx && g_th.y == ty) { g_wp = (g_wp + 1) % WP_COUNT; continue; }
-    int dx = tx > g_th.x ? 1 : (tx < g_th.x ? -1 : 0);
-    int dy = ty > g_th.y ? 1 : (ty < g_th.y ? -1 : 0);
-    mark_rows(g_th.y, 16);
-    if (dx) { g_th.x += dx; g_th.dir = dx > 0 ? DIR_RIGHT : DIR_LEFT; }
-    else if (dy) { g_th.y += dy; g_th.dir = dy > 0 ? DIR_DOWN : DIR_UP; }
-    if (++g_th.moved >= 6) { g_th.moved = 0; g_th.step = (g_th.step + 1) & 3; }
-    mark_rows(g_th.y, 16);
+    mark_rows(g_th.y - 16, 34);
+    if (tx != g_th.x) { g_th.x += tx > g_th.x ? 1 : -1; g_th.dir = tx > g_th.x ? DIR_RIGHT : DIR_LEFT; }
+    else { g_th.y += ty > g_th.y ? 1 : -1; g_th.dir = ty > g_th.y ? DIR_DOWN : DIR_UP; }
+    mark_rows(g_th.y - 16, 34);
   }
   g_water_acc += dt_ms;
   if (g_water_acc >= 600) {
     g_water_acc -= 600;
     g_water_frame ^= 1;
-    for (int y = 0; y < GC_ROWS; y++)
-      for (int x = 0; x < GC_COLS; x++)
-        if (g_ground[y][x] == T_WATER) { g_dirty |= 1u << y; break; }
+    mark_rows(96, 48);      // the pond
   }
   g_status_acc += dt_ms;
   if (g_status_acc >= 3000) {
@@ -277,7 +198,7 @@ static void draw_test_top(uint16_t* out, int y0) {
 }
 
 static void draw_test_bottom(uint16_t* out, int y0) {
-  fill_rect(out, y0, 0, y0, GC_W, 16, g_ui[P_OUTLINE]);
+  fill_rect(out, y0, 0, y0, GC_W, 16, GC_RD16(&GC_PALETTE[P_OUTLINE]));
   char buf[32];
   if (g_status_cur == 4) {
     int f = g_fps_x10, n = 4, whole = f / 10;
@@ -293,17 +214,12 @@ static void draw_test_bottom(uint16_t* out, int y0) {
   }
   int x = (GC_W - str_len(buf) * 12) / 2;
   if (x < 2) x = 2;
-  draw_text(out, y0, x, y0 + 1, buf, g_ui[P_WHITE], 2, 0);
+  draw_text(out, y0, x, y0 + 1, buf, 0xFFFF, 2, 0);
 }
 
 static void test_render(int s, uint16_t* out) {
   int y0 = s * GC_STRIP_H;
-  render_ground_row(out, s, g_water_frame);
-  if (g_th.y < y0 + GC_STRIP_H && g_th.y + 16 > y0) {
-    static const uint8_t cycle[4] = {0, 1, 0, 2};
-    int row = g_th.dir == DIR_RIGHT ? (int)DIR_LEFT : (int)g_th.dir;
-    blit_sprite(out, y0, g_th.x, g_th.y, GC_CHARS(HERO_CELL_BASE[row] + cycle[g_th.step]), g_th.dir == DIR_RIGHT, 0, g_act);
-  }
+  gfx2_test_strip(out, y0, &g_th, g_water_frame);
   if (s == 0) draw_test_top(out, y0);
   if (s == GC_ROWS - 1) draw_test_bottom(out, y0);
 }
@@ -401,6 +317,5 @@ extern "C" void gc_render_strip(int s, uint16_t* out) {
   else if (g_scene == GC_SCENE_TEST) test_render(s, out);
 #endif
   else info_render(s, out);
-  if (g_swap)
-    for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = (uint16_t)((out[i] << 8) | (out[i] >> 8));
+  finish_strip(out, g_scene != GC_SCENE_INFO);
 }

@@ -1,18 +1,16 @@
-// World generator, quarter autotiler and object drawing (release r2).
+// World generator, ramps and path finding (release r2). The land is drawn by gfx2.inc.h.
 // Rules for the core: no heap, no libc, no floating point.
 #include "world.h"
+// The rules of the game run a few times a second: these passes would only make them bigger. (The drawing code sets its own.)
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize("no-move-loop-invariants", "no-tree-loop-optimize", "no-caller-saves", "no-tree-pre", "no-tree-dominator-opts")
+#endif
 
 uint8_t   g_map[WM * WM];
 WorldInfo g_world;
 uint8_t   g_dist[WM * WM];
 uint8_t   g_ramp[WM * WM / 8];     // r7: one bit per tile, set where the ground is a ramp (see world.h)
-
-// per tile: four quarter art ids (NW, NE, SW, SE); the kind of the neighbour a quarter blends with follows from its art
-// Quarter art ids of a window of tiles around the camera only (a ring buffer, slot = (ty % WH) * WW + tx % WW).
-enum { WW = 16, WH = 14 };
-static uint8_t g_qa[WW * WH * 4];
-static int g_wx0 = -100, g_wy0 = -100;       // top left tile of the window (-100: nothing computed)
-static const uint16_t* s_pal;               // world palette (g_wpal): the role tables are computed per quarter, not stored
 
 static inline int TI(int x, int y) { return y * WM + x; }
 
@@ -495,7 +493,6 @@ void world_generate(uint32_t seed, int landform, int climate) {
       if (x >= 0 && y >= 0 && x < WM && y < WM) g_map[TI(x, y)] &= 0x3F;
   g_world.start_x = (uint8_t)sx; g_world.start_y = (uint8_t)sy;
   make_name(seed);
-  g_wx0 = g_wy0 = -100;                      // the caller sets the view (quarts_view) once the camera is placed
 }
 
 uint32_t world_map_hash(void) {
@@ -503,235 +500,6 @@ uint32_t world_map_hash(void) {
   for (int i = 0; i < WM * WM; i++) h = (h ^ g_map[i]) * 16777619u;
   return h;
 }
-
-// ------------------------------------------------------------------------------------------------ quarter autotiler
-// Corner based: each 8x8 quarter looks at its own tile and the three tiles that touch its corner (horizontal,
-// vertical, diagonal). The art is painted for the north-west corner; the east quarters are drawn mirrored.
-enum { SH_EH, SH_EV, SH_OUT };
-
-static int fill_art(int kind, int x, int y, int q, int soil) {
-  uint32_t h = hash32((uint32_t)(x * 4 + (q & 1)) * 73856093U ^ (uint32_t)(y * 4 + (q >> 1)) * 19349663U ^ 0x1234U);
-  if (kind <= 1) return ART_FILL_WATER + (int)(h % 4) * 2;
-  if (kind == 2) return ART_FILL_SAND + (int)(h % 4);
-  if (kind == 7) return ART_FILL_ROCK + (int)(h % 4);
-  if (kind >= KIND_SNOW) return ART_FILL_SNOW + (int)(h % 3);
-  int r = (int)(h % 16);
-  if (soil == SOIL_DRY) return ART_FILL_GROUND + (r < 8 ? 0 : (r < 13 ? 1 : 2));
-  if (soil == SOIL_FERTILE) return ART_FILL_GROUND + (r < 3 ? 0 : r < 5 ? 1 : r < 8 ? 2 : r < 11 ? 3 : r < 13 ? 4 : 5);
-  return ART_FILL_GROUND + (r < 5 ? 0 : r < 9 ? 1 : r < 12 ? 2 : r < 14 ? 3 : r < 15 ? 4 : 5);
-}
-
-static int shape_of(int bh, int bv) { return (bh && bv) ? SH_OUT : (bh ? SH_EH : SH_EV); }
-
-// art id of one quarter; *other = kind of the tile it blends with
-static int quarter_art(int x, int y, int qx, int qy, int* other) {
-  uint8_t bx = g_map[TI(x, y)];
-  int hx = MT_H(bx), kx = map_kind(bx), soil = MT_SOIL(bx);
-  int dx = qx ? 1 : -1, dy = qy ? 1 : -1;
-  int nx[3] = {x + dx, x, x + dx}, ny[3] = {y, y + dy, y + dy};   // H, V, D
-  uint8_t nb[3];
-  for (int i = 0; i < 3; i++) {
-    int ax = nx[i] < 0 || nx[i] >= WM ? x : nx[i], ay = ny[i] < 0 || ny[i] >= WM ? y : ny[i];
-    nb[i] = g_map[TI(ax, ay)];
-  }
-  int hi[3], lo[3], any_hi = 0, any_lo = 0;
-  for (int i = 0; i < 3; i++) {
-    hi[i] = MT_H(nb[i]) > hx; lo[i] = MT_H(nb[i]) < hx;
-    any_hi |= hi[i]; any_lo |= lo[i];
-  }
-  *other = kx;
-  int q = qy * 2 + qx;
-  if (any_hi || any_lo) {
-    const int* set = any_hi ? hi : lo;
-    int yi = set[1] ? 1 : (set[0] ? 0 : 2);
-    int hy = MT_H(nb[yi]);
-    *other = map_kind(nb[yi]);
-    int lowmode = any_hi;
-    int lo_h = imin(hx, hy), hi_h = imax(hx, hy);
-    if (lo_h >= 3) {                                   // terraces: cliffs
-      if (lowmode) {
-        if (qy == 0) {
-          if (hi[1]) return hi[0] ? ART_LON + 2 : (hi[2] ? ART_LON + 0 : ART_LON + 1);
-          return hi[0] ? ART_LON + 3 : fill_art(kx, x, y, q, soil);
-        }
-        return hi[0] ? ART_LOS : fill_art(kx, x, y, q, soil);
-      }
-      int bh = lo[0], bv = lo[1];
-      if (!bh && !bv) return fill_art(kx, x, y, q, soil);
-      return (qy == 0 ? ART_UPN : ART_UPS) + shape_of(bh, bv);
-    }
-    int base;
-    if (hi_h <= 1) base = lowmode ? ART_WATER_LOW : ART_WATER_UP;
-    else if (lo_h <= 1) base = lowmode ? ART_SHORE_LOW : ART_SHORE_UP;
-    else base = lowmode ? ART_BEACH_LOW : ART_BEACH_UP;
-    int bh = set[0], bv = set[1];
-    if (!bh && !bv) return fill_art(kx, x, y, q, soil);
-    int step = (base < ART_AN_COUNT) ? 2 : 1;
-    return base + shape_of(bh, bv) * step;
-  }
-  // same height: a snow edge
-  if ((bx | nb[0] | nb[1] | nb[2]) & MT_SNOW) {
-    int diff[3];
-    int any = 0;
-    for (int i = 0; i < 3; i++) { diff[i] = ((nb[i] & MT_SNOW) != 0) != ((bx & MT_SNOW) != 0); any |= diff[i]; }
-    if (any) {
-      int yi = diff[1] ? 1 : (diff[0] ? 0 : 2);
-      *other = map_kind(nb[yi]);
-      int bh = diff[0], bv = diff[1];
-      if (!bh && !bv) return fill_art(kx, x, y, q, soil);
-      return ((bx & MT_SNOW) ? ART_SNOW_UP : ART_SNOW_LOW) + shape_of(bh, bv);
-    }
-  }
-  return fill_art(kx, x, y, q, soil);
-}
-
-static void window_tile(int x, int y) {
-  int i = ((y % WH) * WW + (x % WW)) * 4, dummy;
-  for (int q = 0; q < 4; q++) g_qa[i + q] = (uint8_t)quarter_art(x, y, q & 1, q >> 1, &dummy);
-}
-
-// Moves the window to cover the camera; only the tiles that come into view are computed.
-void quarts_view(int cam_x, int cam_y) {
-  int nx = (cam_x >> 4) < WM - WW ? (cam_x >> 4) : WM - WW, ny = (cam_y >> 4) < WM - WH ? (cam_y >> 4) : WM - WH;
-  if (nx < 0) nx = 0;
-  if (ny < 0) ny = 0;
-  if (nx == g_wx0 && ny == g_wy0) return;
-  int full = g_wx0 < -50 || iabs(nx - g_wx0) >= WW || iabs(ny - g_wy0) >= WH;
-  for (int y = ny; y < ny + WH; y++)
-    for (int x = nx; x < nx + WW; x++)
-      if (full || x < g_wx0 || x >= g_wx0 + WW || y < g_wy0 || y >= g_wy0 + WH) window_tile(x, y);
-  g_wx0 = nx; g_wy0 = ny;
-}
-
-// The map changed in the tiles x0..x1, y0..y1 (inclusive): recompute them and their neighbours where they are in the window.
-void quarts_rebuild(int x0, int y0, int x1, int y1) {
-  if (g_wx0 < -50) return;
-  x0 = imax(g_wx0, x0 - 1); y0 = imax(g_wy0, y0 - 1); x1 = imin(g_wx0 + WW - 1, x1 + 1); y1 = imin(g_wy0 + WH - 1, y1 + 1);
-  for (int y = y0; y <= y1; y++)
-    for (int x = x0; x <= x1; x++) window_tile(x, y);
-}
-
-static inline int in_window(int x, int y) { return g_wx0 >= -50 && x >= g_wx0 && x < g_wx0 + WW && y >= g_wy0 && y < g_wy0 + WH; }
-
-// 1 if tile (x, y) has a shimmering quarter
-int quarts_tile_anim(int x, int y) {
-  for (int q = 0; q < 4; q++) {
-    int a;
-    if (in_window(x, y)) a = g_qa[((y % WH) * WW + (x % WW)) * 4 + q];
-    else { int d; a = quarter_art(x, y, q & 1, q >> 1, &d); }
-    if (a < ART_AN_COUNT) return 1;
-  }
-  return 0;
-}
-
-// Role lookup for a quarter of a tile of kind `own` that blends with kind `oth`: role 1..13 -> RGB565.
-// roles: 1 A dark, 2 A, 3 A light, 4 B dark, 5 B, 6 B light, 7 rim dark, 8 rim light, 9 face dark, 10 face, 11 face light, 12 sparkle, 13 shadow
-static void role_table(uint16_t* l, int own, int oth) {
-  static const uint8_t RAMP[KIND_COUNT][3] = {
-    {2, 2, 3}, {2, 3, 4}, {7, 6, 6}, {8, 9, 10}, {9, 10, 11}, {10, 11, 12}, {11, 12, 12}, {15, 14, 6},
-    {11, 12, 4}, {12, 4, 5}, {4, 5, 5}};            // 8..10: snow on height <= 4 (thin, over green), 5 (icy), 6 (white)
-  static const uint8_t KH[KIND_COUNT] = {0, 1, 2, 3, 4, 5, 6, 7, 4, 5, 6};    // height of a kind
-  const uint16_t* pal = s_pal;
-  const uint8_t* a = RAMP[own]; const uint8_t* b = RAMP[oth];
-  int up = KH[own] > KH[oth] ? own : (KH[own] < KH[oth] ? oth : (own >= KIND_SNOW ? own : oth));   // owner of the cliff face
-  int rock = (up == 7);
-  int snowy = up >= KIND_SNOW;
-  int shore = own <= 1 || oth <= 1;
-  l[0] = pal[0];
-  l[1] = pal[a[0]]; l[2] = pal[a[1]]; l[3] = pal[a[2]];
-  l[4] = pal[b[0]]; l[5] = pal[b[1]]; l[6] = pal[b[2]];
-  l[7] = pal[shore ? 7 : 15];
-  l[8] = pal[5];
-  // face: shadow, earth or rock, and a warm lip (white under snow, never the water-like pale blue)
-  l[9] = pal[15]; l[10] = pal[rock ? 14 : 13]; l[11] = pal[snowy ? 5 : (rock ? 6 : 7)];
-  l[12] = pal[own == 9 ? 5 : (own >= KIND_SNOW ? 4 : 5)];
-  l[13] = pal[15];
-  l[14] = l[2]; l[15] = l[2];
-}
-
-void quarts_palette(const uint16_t* pal) { s_pal = pal; }
-
-// The kind of neighbour a quarter blends with, from its art (fill art: none). snow: the tile is snow covered.
-static int other_kind(int art, int own, int h, int snow) {
-  int lower = snow && h - 1 >= 5 ? snow_kind(h - 1) : (h > 0 ? h - 1 : 0);
-  int upper = snow ? snow_kind(h < 6 ? h + 1 : 6) : (h < 7 ? h + 1 : 7);
-  if (art < ART_FILL_GROUND) {
-    if (art < ART_WATER_UP) return own;
-    if (art < ART_WATER_LOW) return 0;
-    if (art < ART_SHORE_LOW) return 1;
-    return 2;
-  }
-  if (art < ART_BEACH_UP) return own;
-  if (art < ART_BEACH_LOW) return 2;
-  if (art < ART_SNOW_UP) return 3;
-  if (art < ART_SNOW_LOW) return h;                // snow beside grass of the same height
-  if (art < ART_UPN) return snow_kind(h);          // grass beside snow
-  if (art < ART_LON) return lower;
-  return upper;
-}
-
-// Draws the quarters of the strip (240x16) whose top is world pixel row wy0 and whose left is world column wx0.
-void quarts_render(uint16_t* out, int wx0, int wy0, int frame) {
-  uint16_t lut[16];
-  int lut_own = -1, lut_oth = -1;
-  for (int qy = wy0 >> 3; qy <= (wy0 + 15) >> 3; qy++) {
-    int py = qy * 8 - wy0;
-    int r0 = py < 0 ? -py : 0, r1 = py + 8 > GC_STRIP_H ? GC_STRIP_H - py : 8;
-    int ty = qy >> 1, qyi = qy & 1;
-    for (int qx = wx0 >> 3; qx <= (wx0 + GC_W - 1) >> 3; qx++) {
-      int px = qx * 8 - wx0;
-      int c0 = px < 0 ? -px : 0, c1 = px + 8 > GC_W ? GC_W - px : 8;
-      int tx = qx >> 1, qxi = qx & 1, i = TI(tx, ty);
-      int q = qyi * 2 + qxi;
-      int art;
-      if (in_window(tx, ty)) art = g_qa[((ty % WH) * WW + (tx % WW)) * 4 + q];
-      else { int d; art = quarter_art(tx, ty, qxi, qyi, &d); }
-      if (art < ART_AN_COUNT) art |= frame;
-      int own = map_kind(g_map[i]);
-      int oth = other_kind(art & ~(art < ART_AN_COUNT ? 1 : 0), own, MT_H(g_map[i]), (g_map[i] & MT_SNOW) != 0);
-      if (own != lut_own || oth != lut_oth) { role_table(lut, own, oth); lut_own = own; lut_oth = oth; }
-      const uint8_t* src = GC_QUARTS(art);
-      for (int r = r0; r < r1; r++) {
-        uint16_t* dst = out + (py + r) * GC_W + px;
-        uint8_t b0 = GC_RD8(src + r * 4), b1 = GC_RD8(src + r * 4 + 1), b2 = GC_RD8(src + r * 4 + 2), b3 = GC_RD8(src + r * 4 + 3);
-        uint8_t px8[8] = {(uint8_t)(b0 >> 4), (uint8_t)(b0 & 15), (uint8_t)(b1 >> 4), (uint8_t)(b1 & 15),
-                          (uint8_t)(b2 >> 4), (uint8_t)(b2 & 15), (uint8_t)(b3 >> 4), (uint8_t)(b3 & 15)};
-        if (qxi) { for (int c = c0; c < c1; c++) dst[c] = lut[px8[7 - c]]; }
-        else     { for (int c = c0; c < c1; c++) dst[c] = lut[px8[c]]; }
-      }
-    }
-  }
-}
-
-// ------------------------------------------------------------------------------------------------ objects
-// objects.png: 0-2 temperate trees, 3-5 savanna, 6-8 northern pines (8 = snowy), 9-11 tropical, 12-15 bushes,
-// 16 boulder, 17 ore boulder, 18-19 fish
-static int object_cell(int x, int y, uint8_t b, int frame) {
-  uint32_t h = hash32((uint32_t)x * 2654435761U ^ (uint32_t)y * 40503U);
-  int o = MT_OBJ(b), c = g_world.climate;
-  if (o == OB_TREE) {
-    int v = (int)(h % 3);
-    if (c == CL_NORTHERN) v = (b & MT_SNOW) ? 2 : (int)(h & 1);
-    if (c == CL_TROPICAL && MT_H(b) == 2) v = (int)(h & 1);      // palms on the beach
-    return c * 3 + v;
-  }
-  if (o == OB_BUSH) return MT_H(b) <= 1 ? 18 + frame : 12 + c;
-  return (h & 3) == 0 ? 17 : 16;
-}
-
-void draw_objects(uint16_t* out, int wx0, int wy0) {
-  int ty0 = (wy0 - 2) >> 4, ty1 = (wy0 + 15 + 6) >> 4, tx0 = (wx0 - 16) >> 4, tx1 = (wx0 + GC_W - 1) >> 4;
-  if (ty0 < 0) ty0 = 0;
-  if (ty1 > WM - 1) ty1 = WM - 1;
-  if (tx0 < 0) tx0 = 0;
-  if (tx1 > WM - 1) tx1 = WM - 1;
-  for (int ty = ty0; ty <= ty1; ty++)
-    for (int tx = tx0; tx <= tx1; tx++) {
-      uint8_t b = g_map[TI(tx, ty)];
-      if (!MT_OBJ(b)) continue;
-      int cell = object_cell(tx, ty, b, g_wframe);
-      // trees stand a little higher than their tile so the crown overlaps the tile above
-      int oy = (MT_OBJ(b) == OB_TREE) ? -3 : 0;
-      blit_sprite(out, wy0, tx * GC_TILE - wx0, ty * GC_TILE + oy, GC_OBJECTS(cell), 0, 0, g_wpal);
-    }
-}
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif

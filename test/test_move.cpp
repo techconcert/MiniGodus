@@ -74,7 +74,6 @@ static void test_ramp_drawn() {
     gc_debug(GQ_DBG_ADD_VILLAGERS, 0);
     for (int y = 8; y < 14; y++) for (int x = 20; x < 28; x++) set_tile(x, y, y < 11 ? 5 : 4);       // a terrace with its cliff, far from the green
     for (int i = 0; i < WM * WM / 8; i++) g_ramp[i] = 0;
-    quarts_rebuild(0, 0, WM - 1, WM - 1);
     gc_debug(GQ_DBG_SET_CAM, 250 + 1024 * 100);
     gc_set_clock(mode == 2 ? 23 : 12, 0, 1);
     if (mode == 0) gc_debug(GQ_DBG_WEATHER, GQ_W_CLEAR);
@@ -82,7 +81,7 @@ static void test_ramp_drawn() {
     if (mode == 2) gc_debug(GQ_DBG_WEATHER, GQ_W_CLEAR);
     gc_tick(100);
     world_set_ramp(23, 10, 1);                                // the higher tile above the cliff
-    int px = 23 * 16 - 250, py = 10 * 16 - 100 + 16;
+    int px = 23 * 16 - 250, py = 10 * 16 - 100 + 16 + 11;     // the staircase lies over the edge, 11 px below the top of the higher tile
     render_screen();
     static uint16_t with[240 * 240];
     std::memcpy(with, s_shot, sizeof with);
@@ -91,11 +90,65 @@ static void test_ramp_drawn() {
     int diff = tile_diff(with, s_shot, px, py);
     std::printf("ramp drawn (mode %d): %d of 256 pixels differ from the bare cliff\n", mode, diff);
     CHECK(diff >= 60);
+    CHECK(tile_diff(with, s_shot, px, 11 * 16 - 100 + 16) >= 60);        // and it covers the cliff face, which is drawn on the LOWER tile (r8 left it bare)
     long sum = 0;
     for (int y = py; y < py + 16; y++) for (int x = px; x < px + 16; x++) { uint16_t c = with[y * 240 + x]; sum += ((c >> 11) & 31) + ((c >> 5) & 63) / 2 + (c & 31); }
     static long day_sum = 0;
     if (mode == 0) day_sum = sum;
     if (mode == 2) { std::printf("  night brightness %ld, day %ld\n", sum, day_sum); CHECK(sum < day_sum); }      // the night dims the ramp with the land
+  }
+}
+
+// Stairs on all four sides of a terrace: the flight lies on the lower tile with its top step at the edge. Two parallel east-west flights next to
+// each other show only one, but a ramp tile is never left without any.
+struct Box { int x0, y0, x1, y1, n; };
+static Box diff_box(const uint16_t* a, const uint16_t* b) {
+  Box r = {240, 240, -1, -1, 0};
+  for (int y = 16; y < 224; y++) for (int x = 0; x < 240; x++) if (a[y * 240 + x] != b[y * 240 + x]) {
+    r.n++; if (x < r.x0) r.x0 = x; if (x > r.x1) r.x1 = x; if (y < r.y0) r.y0 = y; if (y > r.y1) r.y1 = y;
+  }
+  return r;
+}
+static void test_stairs_sides() {
+  enum { CX = 230, CY = 80 };
+  gc_init(GC_SCENE_VILLAGE, 99, 0);
+  gc_set_clock(12, 0, 1);
+  for (int y = 2; y < 20; y++) for (int x = 14; x < 31; x++) set_tile(x, y, 4);
+  for (int y = 8; y < 13; y++) for (int x = 19; x < 25; x++) set_tile(x, y, 5);
+  for (int i = 0; i < WM * WM / 8; i++) g_ramp[i] = 0;
+  gc_debug(GQ_DBG_SET_CAM, CX + 1024 * CY);
+  gc_tick(100);
+  static uint16_t bare[240 * 240];
+  render_screen();
+  std::memcpy(bare, s_shot, sizeof bare);
+  struct Side { const char* name; int x, y, e; } const S[4] = {{"north", 21, 8, 0}, {"east", 24, 10, 1}, {"south", 22, 12, 2}, {"west", 19, 10, 3}};
+  for (const Side& s : S) {
+    world_set_ramp(s.x, s.y, 1);
+    render_screen();
+    world_set_ramp(s.x, s.y, 0);
+    Box b = diff_box(bare, s_shot);
+    int px = s.x * 16 - CX, py = s.y * 16 - CY + 16;          // the higher tile on the screen
+    std::printf("stairs %s: %d pixels, x %d..%d y %d..%d (higher tile at %d,%d)\n", s.name, b.n, b.x0, b.x1, b.y0, b.y1, px, py);
+    CHECK(b.n >= 60);
+    if (s.e == 0) { CHECK(b.y1 >= py - 3 && b.y1 <= py + 4 && b.y0 >= py - 12 && b.x0 >= px && b.x1 < px + 16); }
+    if (s.e == 2) { CHECK(b.y0 >= py + 2 && b.y0 <= py + 16 && b.y1 >= py + 24 && b.y1 <= py + 34 && b.x0 >= px - 1 && b.x1 < px + 23); }      // (shadow on the right) the edge is at py + 16
+    if (s.e == 1) { CHECK(b.x0 >= px + 14 && b.x0 <= px + 18 && b.x1 <= px + 33 && b.y0 >= py - 8 && b.y1 < py + 22); }
+    if (s.e == 3) { CHECK(b.x1 <= px + 1 && b.x1 >= px - 3 && b.x0 >= px - 17 && b.y0 >= py - 8 && b.y1 < py + 22); }
+  }
+  // two ramps one below the other on the east edge; the lower ramp tile has a second way (a flight from the tile south of it, one layer higher)
+  int px = 24 * 16 - CX + 16, py = 11 * 16 - CY + 16;
+  for (int covered = 0; covered < 2; covered++) {
+    set_tile(24, 12, covered ? 6 : 5);
+    render_screen();
+    static uint16_t ref[240 * 240];
+    std::memcpy(ref, s_shot, sizeof ref);
+    world_set_ramp(24, 10, 1); world_set_ramp(24, 11, 1);
+    render_screen();
+    world_set_ramp(24, 10, 0); world_set_ramp(24, 11, 0);
+    int n = 0;
+    for (int y = py + 6; y < py + 12; y++) for (int x = px + 1; x < px + 15; x++) if (ref[y * 240 + x] != s_shot[y * 240 + x]) n++;
+    std::printf("parallel flights, lower ramp %s: %d pixels of a second flight\n", covered ? "with another way" : "with no other way", n);
+    if (covered) CHECK(n == 0); else CHECK(n >= 30);
   }
 }
 
@@ -123,6 +176,7 @@ static void test_old_save() {
 int main() {
   test_ramp_rules();
   test_ramp_drawn();
+  test_stairs_sides();
   test_old_save();
   int seeds = 20, days = 20;
   if (const char* e = std::getenv("MOVE_SEEDS")) seeds = std::atoi(e);
@@ -140,6 +194,7 @@ int main() {
     uint32_t bad0 = world_audit_get(2), steps0 = world_audit_get(0), ramp0 = world_audit_get(1), jumps0 = world_audit_get(3), long0 = world_audit_get(4);
     std::vector<Pos> last(MAXV, Pos{-1, -1});
     Pos sh_last = {-1, -1};
+    int sh_px = 0, sh_py = 0;
     int wall = 7 * 60 + 59;
     long unreach_here = 0;
     for (int d = 0; d < days; d++)
@@ -168,6 +223,11 @@ int main() {
             }
             last[i] = p;
           }
+          // A walk is at most 2 px in 40 ms. More means he was nudged aside (the ground under him was taken): the game counts only jumps of more
+          // than two tiles in the audit, so the nudge is recognised here.
+          int px = (int)gc_query(GQ_Q_SHAMAN_X), py = (int)gc_query(GQ_Q_SHAMAN_Y);
+          if (std::abs(px - sh_px) + std::abs(py - sh_py) > 4) sh_last = Pos{-1, -1};
+          sh_px = px; sh_py = py;
           Pos s = {(int)((gc_query(GQ_Q_SHAMAN_X) + 8) >> 4), (int)((gc_query(GQ_Q_SHAMAN_Y) + 8) >> 4)};
           if (sh_last.x >= 0 && std::abs(s.x - sh_last.x) + std::abs(s.y - sh_last.y) == 1) {
             seen_steps++;

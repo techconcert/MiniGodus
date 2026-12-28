@@ -1,99 +1,14 @@
-"""Converts the PNG sheets in assets/src/ into 4bpp C arrays for the game core.
+"""Writes lib/gamecore/src/assets_gen.h: the 16-colour palette (tools/palette.py) and the 5x7 font (tools/font5x7.py).
+The game's own art is made by art/gen.py (gfx2_art.h).
 
     python tools/png2tiles.py
-
-Rules: every pixel must be one of the 16 palette colours in tools/palette.py
-(magenta = transparent). Sheets are cut into 16x16 cells, left-to-right,
-top-to-bottom. A cell is 16 rows of 8 bytes (2 pixels per byte, high nibble = left pixel).
-R6: every distinct ROW of every sheet is stored once in GC_ROWTAB[n][8]; a distinct cell is just 16 uint16
-row numbers (GC_<NAME>_CELLS), and identical cells (placeholders) are stored once and found through
-GC_<NAME>_MAP. Read a cell with the GC_<NAME>(id) macro: it gives a `const uint16_t*` (gc_cell), and a row's
-pixels are GC_ROWTAB[GC_RD16(&cell[r])]. Output: lib/gamecore/src/assets_gen.h
 """
 import os
-import sys
-from PIL import Image
-
-from palette import PALETTE, RGB_TO_INDEX, rgb565, CLIMATES, WORLD_PALETTES, WORLD_RGB_TO_INDEX, ROLE_RGB_TO_INDEX
+from palette import PALETTE, rgb565
 from font5x7 import GLYPHS, FIRST, LAST
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-SRC = os.path.join(ROOT, "assets", "src")
 OUT = os.environ.get("PNG2TILES_OUT") or os.path.join(ROOT, "lib", "gamecore", "src", "assets_gen.h")
-
-SHEETS = [
-    # (file, C name)
-    ("tiles.png", "TILES"),
-    ("chars.png", "CHARS"),
-    ("items.png", "ITEMS"),
-    ("objects.png", "OBJECTS", WORLD_RGB_TO_INDEX),
-    ("shaman.png", "SHAMAN"),
-    ("village.png", "VILLAGE", WORLD_RGB_TO_INDEX),
-    ("villagers.png", "VILLAGERS"),
-    ("monument.png", "MONUMENT", WORLD_RGB_TO_INDEX),
-]
-
-
-# r2: world sheets. terrain.png has 8x8 cells painted with ROLES (stored as raw role numbers, GC_QUARTS), hud.png has
-# 8x8 icons of the master palette (GC_ICONS); objects.png is 16x16 and uses the temperate world palette (slot numbers).
-SHEETS8 = [
-    ("terrain.png", "QUARTS", ROLE_RGB_TO_INDEX),
-    ("hud.png", "ICONS", RGB_TO_INDEX),
-    ("tools.png", "TOOLS", RGB_TO_INDEX),
-]
-
-
-def cut8(path, table):
-    img = Image.open(path).convert("RGB")
-    w, h = img.size
-    if w % 8 or h % 8:
-        sys.exit(f"{path}: size {w}x{h} is not a multiple of 8")
-    cells = []
-    for ty in range(h // 8):
-        for tx in range(w // 8):
-            data = bytearray()
-            for y in range(8):
-                for x in range(0, 8, 2):
-                    px = []
-                    for dx in (0, 1):
-                        rgb = img.getpixel((tx * 8 + x + dx, ty * 8 + y))
-                        if rgb not in table:
-                            sys.exit(f"{path}: pixel ({tx*8+x+dx},{ty*8+y}) colour {rgb} is not in its palette")
-                        px.append(table[rgb])
-                    data.append((px[0] << 4) | px[1])
-            cells.append(bytes(data))
-    return cells
-
-
-def cut(path, table=None):
-    table = table or RGB_TO_INDEX
-    img = Image.open(path).convert("RGB")
-    w, h = img.size
-    if w % 16 or h % 16:
-        sys.exit(f"{path}: size {w}x{h} is not a multiple of 16")
-    cells = []
-    for ty in range(h // 16):
-        for tx in range(w // 16):
-            data = bytearray()
-            for y in range(16):
-                for x in range(0, 16, 2):
-                    px = []
-                    for dx in (0, 1):
-                        rgb = img.getpixel((tx * 16 + x + dx, ty * 16 + y))
-                        if rgb not in table:
-                            sys.exit(f"{path}: pixel ({tx*16+x+dx},{ty*16+y}) colour {rgb} is not in the palette")
-                        px.append(table[rgb])
-                    data.append((px[0] << 4) | px[1])
-            cells.append(bytes(data))
-    return cells, w // 16, h // 16
-
-
-def c_bytes(b, indent="  "):
-    lines = []
-    for i in range(0, len(b), 16):
-        lines.append(indent + ",".join(f"0x{v:02x}" for v in b[i:i + 16]) + ",")
-    return "\n".join(lines)
-
 
 def main():
     out = [
@@ -113,81 +28,6 @@ def main():
         "};",
         "",
     ]
-    # pass 1: cut all sheets, build the shared row table
-    sheets = []
-    rowtab, rowidx = [], {}
-    for entry in SHEETS:
-        fname, cname = entry[0], entry[1]
-        cells, cols, rows = cut(os.path.join(SRC, fname), entry[2] if len(entry) > 2 else None)
-        uniq, index = [], []
-        for c in cells:
-            if c not in uniq:
-                uniq.append(c)
-            index.append(uniq.index(c))
-        assert len(uniq) <= 256
-        cellrows = []
-        for c in uniq:
-            idx = []
-            for r in range(16):
-                row = c[r * 8:(r + 1) * 8]
-                if row not in rowidx:
-                    rowidx[row] = len(rowtab)
-                    rowtab.append(row)
-                idx.append(rowidx[row])
-            cellrows.append(idx)
-        sheets.append((fname, cname, cells, cols, rows, uniq, index, cellrows))
-    assert len(rowtab) < 65536
-    out.append(f"#define GC_ROWS_COUNT {len(rowtab)}")
-    out.append(f"extern const uint8_t GC_ROWTAB[{len(rowtab)}][8];")
-    out.append("typedef const uint16_t* gc_cell;   // 16 row numbers into GC_ROWTAB")
-    defs.append(f"const uint8_t GC_ROWTAB[{len(rowtab)}][8] GC_ROM_ATTR = {{")
-    for i in range(0, len(rowtab), 2):
-        defs.append("  " + ",".join("{" + ",".join(f"0x{v:02x}" for v in r) + "}" for r in rowtab[i:i + 2]) + ",")
-    defs.append("};")
-    defs.append("")
-    for fname, cname, cells, cols, rows, uniq, index, cellrows in sheets:
-        out.append(f"// {fname}: {cols}x{rows} cells, {len(uniq)} distinct")
-        out.append(f"#define GC_{cname}_COUNT {len(cells)}")
-        out.append(f"#define GC_{cname}_COLS {cols}")
-        out.append(f"extern const uint16_t GC_{cname}_CELLS[{len(uniq)}][16];")
-        out.append(f"extern const uint8_t GC_{cname}_MAP[{len(cells)}];")
-        out.append(f"#define GC_{cname}(id) (GC_{cname}_CELLS[GC_RD8(&GC_{cname}_MAP[(id)])])")
-        defs.append(f"const uint16_t GC_{cname}_CELLS[{len(uniq)}][16] GC_ROM_ATTR = {{")
-        for i, c in enumerate(cellrows):
-            defs.append("  {" + ",".join(str(v) for v in c) + f"}}, // distinct {i}")
-        defs.append("};")
-        defs.append(f"const uint8_t GC_{cname}_MAP[{len(cells)}] GC_ROM_ATTR = {{")
-        defs.append(c_bytes(bytes(index)))
-        defs.append("};")
-        defs.append("")
-
-    out.append(f"extern const uint16_t GC_WPAL[{len(CLIMATES)}][16];")
-    defs.append(f"const uint16_t GC_WPAL[{len(CLIMATES)}][16] GC_ROM_ATTR = {{")
-    for c in CLIMATES:
-        defs.append("  {" + ",".join(f"0x{rgb565(rgb):04x}" for rgb in WORLD_PALETTES[c]) + "}, // " + c)
-    defs.append("};")
-    defs.append("")
-    for fname, cname, table in SHEETS8:
-        cells = cut8(os.path.join(SRC, fname), table)
-        uniq, index = [], []
-        for c in cells:
-            if c not in uniq:
-                uniq.append(c)
-            index.append(uniq.index(c))
-        out.append(f"// {fname}: {len(cells)} cells of 8x8 (8 rows of 4 bytes), {len(uniq)} distinct")
-        out.append(f"#define GC_{cname}_COUNT {len(cells)}")
-        out.append(f"extern const uint8_t GC_{cname}_CELLS[{len(uniq)}][32];")
-        out.append(f"extern const uint8_t GC_{cname}_MAP[{len(cells)}];")
-        out.append(f"#define GC_{cname}(id) (GC_{cname}_CELLS[GC_RD8(&GC_{cname}_MAP[(id)])])")
-        defs.append(f"const uint8_t GC_{cname}_CELLS[{len(uniq)}][32] GC_ROM_ATTR = {{")
-        for i, c in enumerate(uniq):
-            defs.append("  {" + ",".join(f"0x{v:02x}" for v in c) + f"}}, // distinct {i}")
-        defs.append("};")
-        defs.append(f"const uint8_t GC_{cname}_MAP[{len(cells)}] GC_ROM_ATTR = {{")
-        defs.append(c_bytes(bytes(index)))
-        defs.append("};")
-        defs.append("")
-
     n = LAST - FIRST + 1
     out.append(f"#define GC_FONT_FIRST {FIRST}")
     out.append(f"#define GC_FONT_LAST {LAST}")

@@ -63,7 +63,7 @@ static void night_begin(void) {
     int occ = 0;
     for (int i = 0; i < MAXV; i++) if (used(i) && s_home[i] == b) occ++;
     if (!occ) continue;
-    if (s_wood > 0) { s_wood--; s_burned++; s_fire[b >> 3] |= (uint8_t)(1 << (b & 7)); mark_tile(B[b].x, B[b].y - 1); }
+    if (s_wood > 0) { s_wood--; s_burned++; s_fire[b >> 3] |= (uint8_t)(1 << (b & 7)); }
     else for (int i = 0; i < MAXV; i++) if (used(i) && s_home[i] == b) s_ill[i] |= 16;
   }
 }
@@ -81,7 +81,6 @@ static void sickness_day(void) {
       int dpct = infirm ? (healer ? 0 : 6) : 25;                  // untreated, the frail may die
       if (frail && dpct && (int)(vr() % 100) < dpct) { kill(i); s_sick_deaths++; continue; }
       if (d >= need) { s_ill[i] = 0; s_roles_dirty = 1; } else s_ill[i] = (uint8_t)(0x80 | (d << 5));
-      mark_tile(V[i].x, V[i].y);
       continue;
     }
     int h = hunger(i) > 3 ? 3 : hunger(i);
@@ -89,7 +88,7 @@ static void sickness_day(void) {
     int risk = 1 + 3 * h + thirst(i) / 4 + 2 * (ex > 10 ? 10 : ex) + ((s_ill[i] & 16) ? 12 : 0) + (frail ? 3 : 0);
     if (risk > 60) risk = 60;
     s_ill[i] = 0;
-    if ((int)(vr() % 100) < risk) { s_ill[i] = 0x80; s_sick = 1; s_onsets++; s_roles_dirty = 1; mark_tile(V[i].x, V[i].y); }
+    if ((int)(vr() % 100) < risk) { s_ill[i] = 0x80; s_sick = 1; s_onsets++; s_roles_dirty = 1; }
   }
 }
 
@@ -103,7 +102,6 @@ static void snow_apply(int lvl) {
     if (h >= thr && h <= 6 && MT_SOIL(b) != SOIL_BUILT && !(b & MT_SNOW)) { b |= MT_SNOW; s_wsnow[i >> 5] |= 1u << (i & 31); }
     g_map[i] = b;
   }
-  quarts_rebuild(0, 0, WM - 1, WM - 1);
   g_dirty |= MAPSTRIPS;
 }
 
@@ -154,7 +152,6 @@ static int lumberjack_work(int x, int y) {
     int tx = x + D[k][0], ty = y + D[k][1], e = sap_find(tx, ty);
     if (e < 0 || sap_kind(s_sap[e])) continue;
     if (sap_ok(tx, ty)) s_sap[e] = sap_pack(tx, ty, 0, 1); else s_sap[e] = 0xFFFF;
-    mark_tile(tx, ty);
     return 1;
   }
   if (count_trees() <= TREE_FLOOR) return 0;                      // the last trees stay
@@ -165,7 +162,6 @@ static int lumberjack_work(int x, int y) {
     s_wood = (uint16_t)(s_wood + 3 + (count_done(B_LUMBER) ? 1 : 0));
     s_felled++;
     sap_put(tx, ty, 0, 0);
-    mark_tile(tx, ty);
     return 1;
   }
   return 0;
@@ -177,7 +173,6 @@ static void nature_day(void) {
     uint16_t e = s_sap[k];
     if (e == 0xFFFF) continue;
     int x = sap_x(e), y = sap_y(e), age = sap_age(e) < 7 ? sap_age(e) + 1 : 7, kind = sap_kind(e);
-    mark_tile(x, y);
     if (!kind) { s_sap[k] = age >= 3 ? 0xFFFF : sap_pack(x, y, age, 0); continue; }
     s_sap[k] = sap_pack(x, y, age, 1);          // a ripe sapling is turned into a tree by nature_minute, one at a time
   }
@@ -230,7 +225,6 @@ static void nature_minute(void) {
     world_flow(cx(), cy());
     if (count_reach() != base - fr) { g_map[y * WM + x] = b; s_sap[k] = sap_pack(x, y, need - 1, 1); return; }      // a tree never closes a path: wait a day
     s_sap[k] = 0xFFFF;
-    mark_tile(x, y);
     return;
   }
 }
@@ -307,46 +301,6 @@ static void fish_day(void) {
 }
 static int fish_total(void) { int n = 0; for (int k = 0; k < s_fishn; k++) n += s_fish_s[k]; return n; }
 
-// ------------------------------------------------------------------------------------------------ drawing: stumps, saplings, smoke
-static void draw_forest_ground(uint16_t* out, int wx0, int wy0) {
-  for (int k = 0; k < SAP_N; k++) {
-    uint16_t e = s_sap[k];
-    if (e == 0xFFFF) continue;
-    int px = sap_x(e) * GC_TILE - wx0, py = sap_y(e) * GC_TILE;
-    if (py + GC_TILE <= wy0 || py >= wy0 + GC_STRIP_H || px + GC_TILE <= 0 || px >= GC_W) continue;
-    if (!sap_kind(e)) {
-      fill_rect(out, wy0, px + 4, py + 9, 8, 5, g_wpal[13]);
-      fill_rect(out, wy0, px + 4, py + 8, 8, 2, g_wpal[12]);
-      fill_rect(out, wy0, px + 5, py + 8, 5, 1, g_wpal[11]);
-      fill_rect(out, wy0, px + 4, py + 13, 8, 1, g_wpal[15]);
-    } else if (sap_age(e) < 2) {
-      fill_rect(out, wy0, px + 7, py + 10, 2, 4, g_wpal[13]);
-      fill_rect(out, wy0, px + 6, py + 7, 4, 3, g_wpal[3]);
-      fill_rect(out, wy0, px + 7, py + 6, 2, 1, g_wpal[4]);
-    } else {
-      fill_rect(out, wy0, px + 7, py + 8, 2, 6, g_wpal[13]);
-      fill_rect(out, wy0, px + 4, py + 3, 8, 6, g_wpal[3]);
-      fill_rect(out, wy0, px + 5, py + 2, 6, 2, g_wpal[4]);
-      fill_rect(out, wy0, px + 4, py + 8, 8, 1, g_wpal[2]);
-    }
-  }
-}
-
-static void draw_smoke(uint16_t* out, int wx0, int wy0) {
-  static const uint16_t COL[6] = {0xFFFF, 0xEF7D, 0xDEFB, 0xC638, 0xB596, 0xA514};
-  for (int b = 0; b < MAXB; b++) {
-    if (!bused(b) || !fire_at(b)) continue;
-    int w, h;
-    bdims(b, &w, &h);
-    int cxp = B[b].x * GC_TILE + (btype(b) == B_TENT ? 8 : w * GC_TILE - 6) - wx0, base = B[b].y * GC_TILE + 2;
-    if (base - 22 >= wy0 + GC_STRIP_H || base + 2 <= wy0 || cxp + 5 < 0 || cxp >= GC_W) continue;
-    for (int k = 0; k < 3; k++) {
-      int rise = ((int)s_vanim + k * 2) % 6;
-      fill_rect(out, wy0, cxp + ((rise + k) & 1), base - 3 - rise * 3, rise > 3 ? 2 : 3, rise > 3 ? 2 : 3, COL[rise]);
-    }
-  }
-}
-
 // ------------------------------------------------------------------------------------------------ drawing: weather over the map
 static uint32_t mix32(uint32_t h) { h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; return h ^ (h >> 16); }
 static inline uint16_t blend50(uint16_t a, uint16_t b) { return (uint16_t)(((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1)); }
@@ -401,15 +355,11 @@ void weather_tick(uint32_t dt, int night) {
     s_cacc = (uint16_t)(s_cacc + dt);
     if (s_cacc >= 250) {
       s_cacc = (uint16_t)(s_cacc - 250); s_cstep++;
-      int cam_x, cam_y;
-      world_cam(&cam_x, &cam_y);
       for (int i = 0; i < n; i++) {
         s_cs[i][0] = (int16_t)(s_cs[i][0] + (w == GQ_W_WINDY ? 3 : 1));
         if ((s_cstep & 3) == 0) s_cs[i][1]++;
         if (s_cs[i][0] > WM_PIX + 40) s_cs[i][0] = -40;
         if (s_cs[i][1] > WM_PIX + 20) s_cs[i][1] = -20;
-        int sx = s_cs[i][0] - cam_x, sy = s_cs[i][1] - cam_y + GC_STRIP_H;
-        if (sx > -44 && sx < GC_W + 44) mark_rows(sy - 20, 42);
       }
     }
   }
@@ -437,36 +387,26 @@ void weather_ground(uint16_t* out, int wx0, int wy0) {
     }
 }
 
-// Over everything on the map strip s (1..13): haze, cloud shadows, night, lightning, rain and snow.
+// Over everything on the map strip s (1..13): haze, lightning and rain. (Night light, cloud shadows and snow are drawn by gfx2.)
 void weather_sky(uint16_t* out, int wx0, int wy0, int s) {
   int w = world_weather(), y0 = s * GC_STRIP_H;
-  int fs = 1 + s_bolt_end / GC_STRIP_H;
-  int flashing = s_flash > 0 && (s == fs || s == fs + 1);
+  (void)wx0; (void)wy0;
   if (w == GQ_W_FOG) {
-    const uint16_t fog = 0xCE79;
-    for (int i = 0; i < GC_STRIP_PIXELS; i++) {
-      uint16_t a = blend50(out[i], fog), b = blend50(a, fog);      // a 50% haze, b 75%
-      out[i] = s <= 3 ? b : (s <= 6 ? blend50(a, b) : (s <= 9 ? a : blend50(a, out[i])));      // thicker in the distance (the top of the screen)
+    const uint16_t fog = s_dim ? 0x31A8 : 0xCE79;
+    static const uint8_t DITHER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+    for (int r = 0; r < GC_STRIP_H; r++) {      // thicker in the distance (the top of the screen): 75, 62, 50 and 25 %, dithered into each other
+      int q = (y0 - GC_STRIP_H + r - 24) * 16 / 52;
+      q = q < 0 ? 0 : (q > 48 ? 48 : q);
+      uint16_t* p = out + r * GC_W;
+      for (int i = 0; i < GC_W; i++) {
+        uint16_t c = p[i], a = blend50(c, fog), b = blend50(a, fog);
+        int level = (q + DITHER[(r & 3) * 4 + (i & 3)]) >> 4;
+        p[i] = level == 0 ? b : (level == 1 ? blend50(a, b) : (level == 2 ? a : blend50(a, c)));
+      }
     }
   }
-  int n = shadows_wanted(s_dim);
-  for (int k = 0; k < n; k++) {
-    int cxp = s_cs[k][0], cyp = s_cs[k][1];
-    int ya = cyp - 18 > wy0 ? cyp - 18 : wy0, yb = cyp + 18 < wy0 + GC_STRIP_H ? cyp + 18 : wy0 + GC_STRIP_H - 1;
-    int xa = cxp - 40 > wx0 ? cxp - 40 : wx0, xb = cxp + 40 < wx0 + GC_W ? cxp + 40 : wx0 + GC_W - 1;
-    for (int y = ya; y <= yb; y++)
-      for (int x = xa; x <= xb; x++) {
-        int dx = x - cxp, dy = y - cyp, v = dx * dx * 324 + dy * dy * 1600;      // an ellipse of 80 x 36 pixels
-        if (v >= 518400) continue;
-        uint16_t* p = &out[(y - wy0) * GC_W + x - wx0];
-        uint16_t c = *p, q = (uint16_t)((c >> 2) & 0x39E7);       // a quarter darker at the edge, three eighths in the middle
-        if (v < 233280) q = (uint16_t)(q + ((c >> 3) & 0x18E3));
-        *p = (uint16_t)(c - q);
-      }
-  }
-  if (s_dim && !flashing)
-    for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = (uint16_t)(((out[i] >> 1) & 0x7BEF) + 0x0003);
-  if (flashing)
+  int fs = 1 + s_bolt_end / GC_STRIP_H;
+  if (s_flash > 0 && (s == fs || s == fs + 1))
     for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = blend50(out[i], 0xFFFF);
   if (s_flash > 0) {         // the bolt: a jagged line from the top of the map
     for (int r = 0; r < GC_STRIP_H; r++) {
@@ -479,24 +419,15 @@ void weather_sky(uint16_t* out, int wx0, int wy0, int s) {
       for (int c = a; c <= b + 1; c++) if (c >= 0 && c < GC_W) out[r * GC_W + c] = (c == a || c == b + 1) ? 0xFFE0 : 0xFFFF;
     }
   }
-  if (s_pkind == 3) {
-    for (int i = 0; i < s_pn; i++) {
-      int ay = GC_STRIP_H + s_py[i], x = s_px[i];
-      for (int r = 0; r < 2; r++) {
-        int yy = ay + r - y0;
-        if (yy < 0 || yy >= GC_STRIP_H) continue;
-        out[yy * GC_W + x] = 0xFFFF;
-        if (x + 1 < GC_W) out[yy * GC_W + x + 1] = 0xFFFF;
-      }
-    }
-  } else if (s_pkind) {
+  if (s_pkind == 1 || s_pkind == 2) {
     int len = s_pkind == 2 ? 6 : 4;
     for (int i = 0; i < s_pn; i++) {
       int ay = GC_STRIP_H + s_py[i];
       for (int r = 0; r < len; r++) {
         int yy = ay + r - y0, x = s_px[i] - (s_pkind == 2 ? r / 2 : 0);
         if (yy < 0 || yy >= GC_STRIP_H || x < 0 || x >= GC_W) continue;
-        out[yy * GC_W + x] = r == len - 1 ? 0xDF7F : 0x9E7F;
+        uint16_t c = r == len - 1 ? 0xDF7F : 0x9E7F;
+        out[yy * GC_W + x] = s_dim ? blend50(out[yy * GC_W + x], c) : c;
       }
     }
   }

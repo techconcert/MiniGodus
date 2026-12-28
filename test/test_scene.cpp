@@ -112,8 +112,8 @@ static void test_bars() {
   CHECK(band != 0 || true);
 }
 
-// r8: the order is counters | weather icon + temperature | clock at the right edge. The longest empty run of columns right of x = 100 is the gap in
-// front of the clock (or the one behind the counters in the worst case): 24 px (two characters) normally, at least 6 px in the worst case.
+// The order is counters | weather icon + temperature | clock at the right edge. The longest empty run of columns right of x = 100 is the gap in
+// front of the clock or behind the counters: the bold letters of r9 leave at least 16 px normally and 8 px in the worst case.
 static void bar_case(int faith, int food, int wood, int villagers, int temp10, int min_gap, int* gap_out) {
   sim_start(3);
   gc_set_live_weather(GQ_W_SNOW, temp10, 0);
@@ -142,10 +142,10 @@ static void bar_case(int faith, int food, int wood, int villagers, int temp10, i
 }
 static void test_bar_fit() {
   int g1 = 0, g2 = 0, g3 = 0, g4 = 0;
-  bar_case(150, 50, 50, 10, 210, 24, &g1);              // a normal town, 21
-  bar_case(999, 999, 999, 46, 210, 24, &g2);            // 999 / 48 / 21
-  bar_case(9999, 999, 999, 46, 350, 24, &g3);           // 9999 / 48 / 35 (the unit is left out: the full gap holds for any positive temperature up to 99)
-  bar_case(9999, 999, 999, 46, -100, 6, &g4);           // the worst case: 9999 faith, 48 villagers, -10
+  bar_case(150, 50, 50, 10, 210, 16, &g1);              // a normal town, 21
+  bar_case(999, 999, 999, 46, 210, 12, &g2);            // 999 / 48 / 21
+  bar_case(9999, 999, 999, 46, 350, 12, &g3);           // 9999 / 48 / 35 (the unit is left out: positive temperatures up to 99 keep the gap)
+  bar_case(9999, 999, 999, 46, -100, 12, &g4);           // the worst case: 9999 faith, 48 villagers, -10
   std::printf("top bar gap: normal %d px, 999/48/21 %d px, 9999/48/35 %d px, 9999/48/-10 %d px\n", g1, g2, g3, g4);
 }
 

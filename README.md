@@ -4,16 +4,16 @@ A self-playing god game for the GeekMagic 240x240 ESP8266 clock. A shaman, stand
 villagers produce to reshape the land and to lay out homes, farms and workshops. You never press anything: it is a clock
 with a little world in it, and the clock's real time is the game's time. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
-**Current version: r8** (the number lives in the [`VERSION`](VERSION) file). What changed in each release is in
+**Current version: r9** (the number lives in the [`VERSION`](VERSION) file). What changed in each release is in
 [RELEASE-NOTES.md](RELEASE-NOTES.md) and on the [GitHub Releases page](https://github.com/techconcert/MiniGodus/releases).
 
-![A village at work](docs/screenshots/band-praying.png)
+![A village at work](docs/screenshots/town-day35.png)
 
 ## Install and update
 
 Every build of the `main` branch is published on the [Releases page](https://github.com/techconcert/MiniGodus/releases), named by number
-(**MiniGodus r8**, ...); the newest is marked "Latest". Each release has the two firmware files, `preview.html` (the game in your browser)
-and `SHA256SUMS.txt`. The file names also carry the short commit, for example `SDP_MiniGodus_quest_8-1a2b3c4.bin`.
+(**MiniGodus r9**, ...); the newest is marked "Latest". Each release has the two firmware files, `preview.html` (the game in your browser)
+and `SHA256SUMS.txt`. The file names also carry the short commit, for example `SDP_MiniGodus_quest_9-1a2b3c4.bin`.
 
 | File | What it is |
 |---|---|
@@ -33,15 +33,14 @@ GeekQuestAI that fetch that game's newest build and install it through the same 
 ## What you see
 
 The top bar shows two resources on the left (faith and population, then food and wood, alternating every 3.5 seconds), the weather icon and the
-temperature (no unit; the settings page says Celsius or Fahrenheit), and the clock at the right edge with a gap of two character widths (24 px) in front of it.
-The gap holds for any positive temperature, even with 4-digit faith and 48 villagers; only a three-character temperature such as -10 beside the widest left pair
-makes it shrink, to what is free (15 px). The bottom band rotates through the status lines, the day and the world's name, and always says what the shaman is doing.
+temperature (no unit; the settings page says Celsius or Fahrenheit), and the clock at the right edge, in bold white letters on black.
+When all numbers are long they take smaller letters, so that the clock keeps its space. The bottom band rotates through the status lines, the day and the world's name, and always says what the shaman is doing.
 
 | Faith and population | Food and wood |
 |---|---|
 | ![](docs/screenshots/topbar-pair-a.png) | ![](docs/screenshots/topbar-pair-b.png) |
 
-The widest cases: 9999 faith, 48 villagers, 35 degrees (full gap); 999 faith, 48 villagers, 21 degrees (full gap); 9999 faith, 48 villagers, -10 degrees (shrunk gap).
+The widest cases: 9999 faith, 48 villagers, 35 degrees; 999 faith, 48 villagers, 21 degrees; 9999 faith, 48 villagers, -10 degrees.
 
 ![](docs/screenshots/topbar-9999-48-35.png)
 ![](docs/screenshots/topbar-999-48-21.png)
@@ -62,7 +61,7 @@ before it (the last 4 worlds are kept in the save).
 | archipelago | 2 or 3 separate islands |
 | mountain plateau | a terraced plateau with rock, lowland around it |
 
-Climates are temperate, savanna, northern (snow caps, pines) and tropical (palms); each has its own 16-colour palette, trees and resources.
+Climates are temperate, savanna, northern (snow caps, pines) and tropical (palms); each has its own colours, trees and resources.
 The map is 512x512 pixels (32x32 tiles of 16x16): height 0 deep water, 1 shallow water, 2 beach, 3 to 6 land layers, 7 rock (unbuildable), plus snow,
 soil and an object (tree, bush or fish, boulder). The clock shows a 240x208 window of it that follows the shaman.
 
@@ -84,7 +83,7 @@ The four climates on the same island:
 
 Terrain is drawn from 8x8 quarters that look at their own tile and the three that touch their corner, which gives rounded coasts and cliff
 corners from about 70 pieces of art; a step up shows a cliff face on its south side. Heights come from fractal noise with a domain warp, so coasts and
-cliffs are irregular. People and the shaman only move between equal layers or across **ramps** (a stair tile), never over a cliff.
+cliffs are irregular. People and the shaman only move between equal layers or across **ramps**, drawn as stone steps on the cliff edge, never over a cliff.
 
 | Villagers on a ramp (snow) | The shaman cutting a ramp |
 |---|---|
@@ -346,12 +345,10 @@ a seed picker (type a seed and press **Load seed** to see exactly that world), a
 never the same landform and climate as before), menus to force a landform or climate, live weather, sleep mode,
 WiFi state, jump to a day, and time scale.
 
-Art: tiles and sprites are `assets/src/*.png` on a 16x16 grid with the 16-colour palette in
-`tools/palette.py`. After editing run `python tools/png2tiles.py`. The world art is made by
-`python tools/make_world_art.py` (terrain quarters painted with roles, trees and boulders, the shaman, the top bar icons),
-which you can also edit by hand afterwards; the climate palettes are in `tools/palette.py` too. The README pictures come
+Art: the game's picture (textures, sprites, letters) is drawn by `python3 art/gen.py`, which writes `lib/gamecore/src/gfx2_art.h`; `python3 art/sheet.py out.png`
+shows it. The small 5x7 font and the 16-colour UI palette come from `python tools/png2tiles.py` (`tools/font5x7.py`, `tools/palette.py`). The README pictures come
 from `python tools/make_screenshots.py` (it builds `tools/shots.cpp`, a host renderer that uses the real game core).
-Python tests: `python3 test/test_art_tools.py`. The building sprites (`village.png`, ids in `village_art_ids.h`) are drawn by the same script.
+Python tests: `python3 test/test_art_tools.py`.
 
 ## Repository layout
 
@@ -363,8 +360,8 @@ lib/gamecore/    portable game core (no heap, no libc), used by the firmware and
                  village.cpp (villagers, buildings; shaman.inc.h is the shaman's brain: needs, site search, terraforming;
                  nature.inc.h: forest, fish; savepack.inc.h: the village's share of the saved game), reclog.cpp (flash record log)
 lib/gqsafe/      pure decision code of the recovery layer (boot counters, WiFi ladder, upload checks)
-assets/src/      editable PNG sheets (terrain quarters, objects, shaman, icons)
-tools/           asset converter, version stamp, .bin safety checks, source lint, CI guards
+art/             the art generator (writes gfx2_art.h)
+tools/           font and palette converter, version stamp, .bin safety checks, source lint, CI guards
 firmware/config_page.h  source of the /config page; the firmware serves the gzip copy in config_page_gz.h (run tools/gen_config_gz.py after editing it, CI verifies)
 docs/            design (DESIGN.md), the owner's recovery guide, screenshots/
 preview/         browser preview (WebAssembly)
