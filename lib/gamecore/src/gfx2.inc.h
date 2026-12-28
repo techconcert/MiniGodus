@@ -75,7 +75,7 @@ GC_HOT static void g2_blit(uint16_t* out, int wx0, int wy0, int wx, int wy, int 
   int r0 = y < wy0 ? wy0 - y : 0, r1 = y + s.h > wy0 + GC_STRIP_H ? wy0 + GC_STRIP_H - y : s.h;
   if (r0 < from) r0 = from;
   G2Draw d;
-  d.pal = pal ? pal : &G2_PAL[s.pal * 16]; d.w = w; d.flip = flip; d.glass = !pal || g2_force_glass; d.thin = thin;
+  d.pal = pal ? pal : &G2_PAL[s.pal]; d.w = w; d.flip = flip; d.glass = !pal || g2_force_glass; d.thin = thin;
   const uint8_t* p = &G2_DATA[s.off_hi];
   for (int r = 0; r < r0; r++) p += 1 + GC_RD8(p);
   for (int r = r0; r < r1; r++) {
@@ -459,7 +459,7 @@ static void g2_soil(uint16_t* out, int wx0, int wy0, int b, int w, int h) {
 static void g2_house(uint16_t* out, int wx0, int wy0, int wx, int wy, int id) {
   if (!g2_snowy) { g2_spr(out, wx0, wy0, wx, wy, id); return; }
   g2_force_glass = 1;
-  g2_blit(out, wx0, wy0, wx, wy, id, 0, &G2_PAL[(g2_info(id).pal + 1) * 16], 0);
+  g2_blit(out, wx0, wy0, wx, wy, id, 0, &G2_PAL[g2_info(id).pal + 13], 0);
   g2_force_glass = 0;
 }
 // The monument at stage 0..5 and of type 0..4, on its 48x48 footprint: the levelled plot, the paved base, the walls going up behind a scaffold.
@@ -470,7 +470,7 @@ static void g2_monument(uint16_t* out, int wx0, int wy0, int px, int py, int st,
     g2_spr(out, wx0, wy0, px, py, G2_MONBASE);
     if (st >= 2) {
       G2Spr s = g2_info(G2_MON0 + mt);
-      g2_blit(out, wx0, wy0, px, py, G2_MON0 + mt, 0, &G2_PAL[(s.pal + g2_snowy) * 16], 0, s.h - s.h * (st - 1) / 4);      // only the lowest rows yet
+      g2_blit(out, wx0, wy0, px, py, G2_MON0 + mt, 0, &G2_PAL[s.pal + 13 * g2_snowy], 0, s.h - s.h * (st - 1) / 4);      // only the lowest rows yet
       g2_spr(out, wx0, wy0, px, py, G2_SCAFF);
     }
   }
