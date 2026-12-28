@@ -17,7 +17,7 @@ static uint8_t  g2_night;                       // 1: the strip is lit by moonli
 static uint8_t  g2_snowy;                       // roofs carry snow
 static uint32_t g2_sig[13];                     // what map strips 1..13 showed at the last refresh
 static int g2_force_glass;                      // 1: value 14 is window glass even with a palette given (snowy roofs)
-enum { A_STEP = 160, W_STEP = 340, F_STEP = 330, REFRESH_MS = 30 };
+enum { A_STEP = 160, W_STEP = 340, F_STEP = 330, REFRESH_MS = 30, GLIDE_MS = 16 };
 
 enum { M_SAND, M_G3, M_G4, M_G5, M_G6, M_ROCK, M_DIRT, M_CLIFF, M_RCLIFF, M_SNOW, M_SOIL, M_ICE, M_COUNT };
 static const uint8_t G2_BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
@@ -935,11 +935,11 @@ void gfx2_tick(uint32_t dt, const G2Shaman* sh, int camx, int camy) {
   g2_serial = (uint8_t)((g2_serial + 1) % 170);
   uint32_t acc = g2_acc + dt;
   if (acc < REFRESH_MS) { g2_acc = (uint8_t)acc; return; }
-  g2_acc = 0;
+  g2_acc = (uint8_t)(acc % GLIDE_MS);          // carried on: the glide follows the time passed, however long a frame takes
   g2_ta = g2_time / A_STEP * A_STEP;
   g2_wph = (uint16_t)(g2_time / W_STEP);
   g2_fph = (uint16_t)(g2_time / F_STEP);
-  g2_glide((int)(acc / 32) + 1);
+  g2_glide((int)(acc / GLIDE_MS));
   uint32_t sig[13];
   g2_signature(sig, sh, camx, camy);
   for (int k = 0; k < 13; k++)

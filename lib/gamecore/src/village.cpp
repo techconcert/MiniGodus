@@ -641,7 +641,7 @@ void village_tick(uint32_t dt, int night) {
   if (s_vacc < VSTEP_MS) return;
   int steps = (int)(s_vacc / VSTEP_MS);
   if (steps > 24) steps = 24;
-  s_vacc = 0;
+  s_vacc %= VSTEP_MS;           // the rest counts for the next round: a slow frame must not slow the walkers
   // idle villagers and children fidget around their spot
   static const int8_t D[4][2] = {{0, 1}, {0, -1}, {-1, 0}, {1, 0}};
   for (int i = 0; i < MAXV; i++) {
