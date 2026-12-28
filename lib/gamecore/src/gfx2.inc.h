@@ -136,6 +136,20 @@ typedef uint32_t __attribute__((__may_alias__)) G2Word;         // four of the b
 static inline uint32_t g2_w(const uint8_t* p) { return *(const G2Word*)(const void*)p; }
 static uint16_t g2_rt[M_COUNT * 8], g2_wt[16];   // this climate's ramps, in RAM
 static uint8_t g2_rt_clim;                       // the climate they were made for, + 1
+static uint16_t g2_gr[4][32];                    // the grass ramps by [level - 3][step * 8 + shade]: the middle shades one darker, as is, one lighter
+static uint8_t g2_patch[4][16];                  // by screen row & 3 and noise value: the grass shade step of the four dither columns, 2 bits each
+static void g2_tables(void) {
+  for (int i = 0; i < M_COUNT * 8; i++) g2_rt[i] = GC_RD16(&G2_RAMP[g_world.climate * (M_COUNT * 8) + i]);
+  for (int i = 0; i < 16; i++) g2_wt[i] = GC_RD16(&G2_WATER[g_world.climate * 16 + i]);
+  for (int L = 0; L < 4; L++)
+    for (int i = 0; i < 24; i++) { int v = i & 7; g2_gr[L][i] = g2_rt[(M_G3 + L) * 8 + ((unsigned)(v - 3) <= 2 ? v + (i >> 3) - 1 : v)]; }
+  for (int y = 0; y < 4; y++)
+    for (int n = 0; n < 16; n++) {             // wide soft patches that hide the 64 pixel repeat of the grass
+      int code = 0;
+      for (int x = 0; x < 4; x++) { int v = (n - 8) * 2 + (G2_BAYER[y * 4 + x] >> 1) - 4; code |= (1 + (v > 6) - (v < -9)) << (x * 2); }
+      g2_patch[y][n] = (uint8_t)code;
+    }
+}
 static uint8_t g2_yard[WM * WM / 8];             // tiles with a house: the grass round them is worn
 
 static int g2_is_house(int tp) { return tp != B_FIELD && tp != B_ORCHARD && tp != B_PEN && tp != B_FISH && tp != B_MONUMENT; }
@@ -232,7 +246,11 @@ GC_HOT static void g2_row(const G2Span& sp, int k, int wx0, int wy) {      // co
 
 GC_HOT static void g2_step(int k) {                   // moves the drop counters on to the row in slot k
   for (int i = 0; i < TW; i += 4) {
-    if (g2_w(g2_lv[k] + i) == g2_w(g2_prev + i) && g2_w(g2_drop + i) == DROP_NONE * 0x01010101u) continue;      // flat, nothing above
+    if (g2_w(g2_lv[k] + i) == g2_w(g2_prev + i)) {     // the same layers as above: the drops under DROP_NONE (16: bit 4) move one row on
+      uint32_t d = g2_w(g2_drop + i);
+      if (d != DROP_NONE * 0x01010101u) *(G2Word*)(void*)(g2_drop + i) = d + ((~d >> 4) & 0x01010101u);
+      continue;
+    }
     for (int j = i; j < i + 4; j++) {
       int L = g2_lv[k][j], P = g2_prev[j], d = g2_drop[j];
       if (P > L) { if (P >= 2) { d = 0; g2_up[j] = (uint8_t)P; } else d = DROP_NONE; }      // a step down under water shows nothing
@@ -248,7 +266,7 @@ GC_HOT static void g2_step(int k) {                   // moves the drop counters
 struct G2Line {
   uint32_t noise[8], half[8], twice[8], big[8], grass[8], soft[8], rock[8], caus[8], caus2[8];
   uint8_t by[4];
-  uint8_t patch[16];                           // by noise value: the grass shade step of the four dither columns, 2 bits each (1: none)
+  const uint8_t* patch;                        // g2_patch of this row
   int Y, ph, wave, wave2;
 };
 
@@ -288,20 +306,33 @@ GC_HOT static void g2_flat(uint16_t* dst, const G2Line& t, int wx0, int i, int e
       *p = g2_ram(M_SNOW, g2_nib(t.soft, X + 9) + ((g2_nib(t.half, X >> 1) - 8) * 2 + t.by[X & 3] - 12 > 0) - (L == 3));
     return;
   }
+  if (grass) {                                   // each column takes its shade from one of three ramps
+    const uint16_t* gr = g2_gr[L - 3];
+    while (p < end) {
+      uint32_t w = tex[(X >> 3) & 7] >> ((X & 7) << 2), code = t.patch[g2_nib(t.big, X >> 2)];
+      int n = 4 - (X & 3);
+      if (n == 4 && p + 4 <= end) {              // the usual case, unrolled
+        p[0] = gr[((code & 3) << 3) | (w & 15)]; p[1] = gr[((code & 12) << 1) | ((w >> 4) & 15)];
+        p[2] = gr[((code >> 1) & 24) | ((w >> 8) & 15)]; p[3] = gr[((code >> 3) & 24) | ((w >> 12) & 15)];
+        p += 4; X += 4;
+        continue;
+      }
+      if (n > (int)(end - p)) n = (int)(end - p);
+      for (; n; n--, w >>= 4, X++) *p++ = gr[(((code >> ((X & 3) * 2)) & 3) << 3) | (w & 15)];
+    }
+    return;
+  }
   while (p < end) {
     uint32_t w = tex[(X >> 3) & 7] >> ((X & 7) << 2);
     int n = 4 - (X & 3);
-    int code = grass ? t.patch[g2_nib(t.big, X >> 2)] : 0x55;
-    if (n == 4 && code == 0x55 && p + 4 <= end) {             // the usual case, unrolled
+    if (n == 4 && p + 4 <= end) {
       p[0] = ramp[w & 15]; p[1] = ramp[(w >> 4) & 15]; p[2] = ramp[(w >> 8) & 15]; p[3] = ramp[(w >> 12) & 15];
       p += 4; X += 4;
       continue;
     }
     if (n > (int)(end - p)) n = (int)(end - p);
     for (; n; n--, w >>= 4, X++) {
-      int idx = (int)(w & 15);
-      if ((unsigned)(idx - 3) <= 2) idx += ((code >> ((X & 3) * 2)) & 3) - 1;      // only the middle shades move
-      *p++ = ramp[idx];
+      *p++ = ramp[w & 15];
     }
   }
 }
@@ -405,8 +436,7 @@ static void g2_terrain(uint16_t* out, int wx0, int wy0) {
   static uint32_t next_ms;
   if (g2_rt_clim != g_world.climate + 1) {
     g2_rt_clim = (uint8_t)(g_world.climate + 1);
-    for (int i = 0; i < M_COUNT * 8; i++) g2_rt[i] = GC_RD16(&G2_RAMP[g_world.climate * (M_COUNT * 8) + i]);
-    for (int i = 0; i < 16; i++) g2_wt[i] = GC_RD16(&G2_WATER[g_world.climate * 16 + i]);
+    g2_tables();
   }
   G2Span sp;
   int tx0 = (wx0 - 12) >> 4;
@@ -431,11 +461,7 @@ static void g2_terrain(uint16_t* out, int wx0, int wy0) {
     g2_texrow(t.grass, G2_GRASS, Y); g2_texrow(t.soft, G2_SOFT, Y); g2_texrow(t.rock, G2_ROCK, Y);
     g2_texrow(t.caus, G2_CAUS, Y * 2 + (ph >> 2)); g2_texrow(t.caus2, G2_CAUS, Y + 17 + (ph >> 1));
     for (int x = 0; x < 4; x++) t.by[x] = G2_BAYER[(Y & 3) * 4 + x];
-    for (int n = 0; n < 16; n++) {             // wide soft patches that hide the 64 pixel repeat of the grass
-      int code = 0;
-      for (int x = 0; x < 4; x++) { int v = (n - 8) * 2 + (t.by[x] >> 1) - 4; code |= (1 + (v > 6) - (v < -9)) << (x * 2); }
-      t.patch[n] = (uint8_t)code;
-    }
+    t.patch = g2_patch[Y & 3];
     uint16_t* dst = out + r * GC_W;
     g2_shade(dst, t, wx0, k, k1, k2);
   }
@@ -655,14 +681,16 @@ static GC_NOINLINE void g2_lamp(G2Lamps& a, int x, int y, int R, int power) {
   o.inv = (0xFF000000u + (uint32_t)(R * R) - 1) / (uint32_t)(R * R);
 }
 
-static inline uint16_t g2_moon(uint32_t q, uint32_t dz) {       // unlit: red 80/256, green 106/256, blue 164/256, dithered
-  uint32_t r = ((q >> 11) * 80 + dz) >> 8, g = (((q >> 5) & 63) * 106 + dz) >> 8, b = ((q & 31) * 164 + dz) >> 8;
-  return (uint16_t)((r << 11) | (g << 5) | b);
+// Unlit: red 80/256, green 106/256, blue 164/256, dithered. Two pixels at a time, one in each half of a word: no product reaches 16 bits.
+static inline GC_INLINE void g2_moon(uint16_t* p, uint32_t dz) {
+  uint32_t q = (uint32_t)p[0] | ((uint32_t)p[1] << 16);
+  uint32_t r = ((((q >> 11) & 0x001F001Fu) * 80 + dz) >> 8) & 0x001F001Fu;
+  uint32_t g = ((((q >> 5) & 0x003F003Fu) * 106 + dz) >> 8) & 0x003F003Fu;
+  uint32_t b = (((q & 0x001F001Fu) * 164 + dz) >> 8) & 0x001F001Fu;
+  q = (r << 11) | (g << 5) | b;
+  p[0] = (uint16_t)q; p[1] = (uint16_t)(q >> 16);
 }
 
-#if defined(__GNUC__) && !defined(__clang__)
-#pragma GCC pop_options
-#endif
 GC_HOT static void g2_night_pass(uint16_t* out, int wx0, int wy0, const G2Shaman* sh, int flick) {
   uint8_t li[GC_W];
   G2Lamps lamps;
@@ -705,7 +733,7 @@ GC_HOT static void g2_night_pass(uint16_t* out, int wx0, int wy0, const G2Shaman
     uint32_t z0 = G2_BAYER[(r & 3) * 4] * 16u, z1 = G2_BAYER[(r & 3) * 4 + 1] * 16u, z2 = G2_BAYER[(r & 3) * 4 + 2] * 16u, z3 = G2_BAYER[(r & 3) * 4 + 3] * 16u;
     for (int q = 0; q < GC_W / 4; q++, p += 4) {
       if (!(lit[q >> 5] & (1u << (q & 31)))) {
-        p[0] = g2_moon(p[0], z0); p[1] = g2_moon(p[1], z1); p[2] = g2_moon(p[2], z2); p[3] = g2_moon(p[3], z3);
+        g2_moon(p, z0 | (z1 << 16)); g2_moon(p + 2, z2 | (z3 << 16));
         continue;
       }
       for (int j = 0; j < 4; j++) {
