@@ -14,10 +14,11 @@ PLACE = [("manor", 8, 34), ("cottage", 72, 48), ("shrine", 136, 48), ("granary",
          ("fence", 10, 168), ("fence", 42, 168), ("lamp", 84, 164), ("stack", 100, 162), ("tent", 126, 160), ("well", 152, 160), ("lamp", 178, 164), ("treeprop", 196, 160), ("treeprop", 216, 162)]
 CROP = 188
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "art"))
 
 
 def grass():
-    src = open(os.path.join(HERE, "..", "gfx2", "gfx2_art.h")).read()
+    src = open(os.path.join(HERE, "..", "..", "lib", "gamecore", "src", "gfx2_art.h")).read()
     v = [int(q) for q in re.search(r"G2_GRASS\[\d+\] GC_ROM_ATTR = \{([^}]*)\}", src).group(1).split(",")]
     r = [int(q) for q in re.search(r"G2_RAMP\[\d+\] GC_ROM_ATTR = \{([^}]*)\}", src).group(1).split(",")]
     col = lambda c: ((c >> 11) * 255 // 31, (c >> 5 & 63) * 255 // 63, (c & 31) * 255 // 31)
