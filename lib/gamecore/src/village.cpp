@@ -5,12 +5,10 @@
 // villagers along a distance field; everybody going to the same place shares one field, and one field is computed per
 // step round, in the shared scratch buffer g_dist.
 #include "village.h"
-#include "village_art_ids.h"
-#include "monument_art_ids.h"
 
 // Vil.fl: bits 0-1 age class, 2 female, 3 used, 4 weak, 5 and Vil.ra bit 7: a mother's birth cooldown in days (0..3); bits 6-7 facing
 enum { F_AGE = 3, F_FEM = 4, F_USED = 8, F_WEAK = 16 };
-enum { VSTEP_MS = 90, ANIM_MS = 420 };
+enum { VSTEP_MS = 90 };
 enum { K_CENTER = 100, K_WATER = 101, K_TREE = 102, K_SHORE = 103 };            // flow targets besides buildings (index + 1)
 enum { SITE = 0x80 };                                                          // Bld.tp: bits 0-3 type, 4-5 variant (size), 7 = a building site, not yet finished
 
@@ -29,8 +27,8 @@ static uint32_t s_crop_u, s_crop_n, s_thirst_n, s_burned;      // counters for t
 static uint8_t  s_hot, s_cold, s_rainy, s_storm, s_snowing, s_fog_now, s_cond, s_prev_night, s_night_now;   // today's conditions, from the weather
 static uint8_t  s_fire[(MAXB + 7) / 8];                // homes with a fire lit tonight (chimney smoke)
 static uint8_t  s_src, s_content, s_roles_dirty;      // food sources today (bits: grain, fruit, animal, fish), content today, roles need a refresh
-static uint8_t  s_water, s_vanim, s_rr, s_woke, s_last_plan;
-static uint32_t s_vacc, s_anim_acc, s_rng, s_earned;
+static uint8_t  s_water, s_rr, s_woke, s_last_plan;
+static uint32_t s_vacc, s_rng, s_earned;
 // r6: the arc of the world (phase, monument pace, statistics for the summary), fish stocks, animals
 static uint8_t  s_phase, s_beat, s_peak, s_lean, s_fishn;
 static uint16_t s_mon_day, s_built_tot, s_pen_dead, s_pen_born, s_fish_caught, s_settlers;
@@ -143,15 +141,6 @@ static int nth_crop(int n) {                 // fields and orchards, cyclic
 static int first_site(void) { for (int b = 0; b < MAXB; b++) if (bsite(b)) return b; return -1; }
 static int rank_of(int i) { int n = 0, r = vrole(i); for (int j = 0; j < i; j++) if (used(j) && vrole(j) == r) n++; return n; }
 
-static void mark_tile(int tx, int ty) {
-  (void)tx;
-  int x, y;
-  world_cam(&x, &y);
-  mark_rows(ty * GC_TILE - y + GC_STRIP_H - 12, 40);
-}
-void village_mark_tile(int tx, int ty) { mark_tile(tx, ty); }
-
-// ---------------------------------------------------------------- beds
 static void rebuild_homes(void) {
   uint8_t cap[MAXB];
   for (int b = 0; b < MAXB; b++) cap[b] = bused(b) && !(B[b].tp & SITE) ? (uint8_t)cap_of(btype(b)) : 0;
@@ -312,7 +301,6 @@ static int add_villager(int age_class, int female, int age_days, int x, int y) {
 static void kill(int i) {
   V[i].fl = 0; s_ill[i] = 0;
   s_deaths++;
-  mark_tile(V[i].x, V[i].y);
 }
 
 // A walkable tile beside building h (anywhere around it), else the village green
@@ -364,7 +352,6 @@ void village_new_day(int night) {
         if (n >= 2 && n < 10 && fed && herders) { n++; s_pen_born++; }
         else if (n < 2 && fed && herders && G.s.day % 5 == 0) { n += 2; s_pen_born += 2; }
         B[b].st = (uint8_t)n;
-        mark_tile(B[b].x, B[b].y);
       }
   }
   fish_day();
@@ -394,7 +381,6 @@ void village_new_day(int night) {
     V[i].age = (uint8_t)(V[i].age & 0xE0);
     set_cool(w, 3);
     s_births++;
-    mark_tile(x, y);
   }
   // settlers: a young couple walks in when there is room and the stores are full (the town needs more hands than births give)
   {
@@ -403,7 +389,6 @@ void village_new_day(int night) {
       for (int k = 0; k < 2; k++) if (add_villager(AGE_ADULT, k, 8, cx(), cy()) >= 0) s_settlers++;
       rebuild_homes();
       s_roles_dirty = 1;
-      mark_tile(cx(), cy());
     }
   }
 }
@@ -423,7 +408,6 @@ static void meal(int m) {
       set_hunger(i, 0);
       if (thirst(i) < 28) V[i].fl &= (uint8_t)~F_WEAK;
       if (vact(i) != A_DRINK && vact(i) != A_RET) set_act(i, A_EAT);
-      mark_tile(V[i].x, V[i].y);
     } else {
       set_hunger(i, hunger(i) + 1);
       if (hunger(i) >= HUNGER_WEAK) V[i].fl |= F_WEAK;
@@ -454,7 +438,7 @@ void village_minute(int m, int night) {
   if (night != s_prev_night) { if (night && s_prev_night != 255) night_begin(); s_prev_night = (uint8_t)night; }
   if (!night && m == 9 * 60) for (int k = 0; k < (int)sizeof(s_fire); k++) s_fire[k] = 0;      // the fires burn down in the morning
   // eating takes one minute
-  for (int i = 0; i < MAXV; i++) if (used(i) && vact(i) == A_EAT) { set_act(i, A_IDLE); mark_tile(V[i].x, V[i].y); }
+  for (int i = 0; i < MAXV; i++) if (used(i) && vact(i) == A_EAT) { set_act(i, A_IDLE); }
 
   // sleep and wake up on the clock's schedule
   for (int i = 0; i < MAXV; i++) {
@@ -463,7 +447,7 @@ void village_minute(int m, int night) {
     if (stay) {
       if (a != A_BED && a != A_SLEEP) set_act(i, A_BED);
     } else if (a == A_BED || a == A_SLEEP) {
-      set_act(i, A_IDLE); s_woke = 1; mark_tile(V[i].x, V[i].y);
+      set_act(i, A_IDLE); s_woke = 1;
     }
   }
   rebuild_homes();
@@ -473,7 +457,7 @@ void village_minute(int m, int night) {
       int x, y;
       if (!world_nearest_connected(V[i].x, V[i].y, cx(), cy(), &x, &y)) { x = cx(); y = cy(); }
       world_audit_jump((V[i].x > x ? V[i].x - x : x - V[i].x) + (V[i].y > y ? V[i].y - y : y - V[i].y));
-      mark_tile(V[i].x, V[i].y); V[i].x = (uint8_t)x; V[i].y = (uint8_t)y; mark_tile(x, y);
+      V[i].x = (uint8_t)x; V[i].y = (uint8_t)y;
       if (is_moving(i)) set_act(i, A_IDLE);
     }
 
@@ -492,7 +476,7 @@ void village_minute(int m, int night) {
           if (!world_nearest_connected(V[i].x, V[i].y, cx(), cy(), &x, &y)) continue;
           world_audit_jump((V[i].x > x ? V[i].x - x : x - V[i].x) + (V[i].y > y ? V[i].y - y : y - V[i].y));
           if (s_rescued < 255) s_rescued++;
-          mark_tile(V[i].x, V[i].y); V[i].x = (uint8_t)x; V[i].y = (uint8_t)y; mark_tile(x, y);
+          V[i].x = (uint8_t)x; V[i].y = (uint8_t)y;
           if (is_moving(i)) set_act(i, A_IDLE);
         }
     }
@@ -531,7 +515,7 @@ void village_minute(int m, int night) {
       case R_FARMER: {
         int b = nth_crop(rank_of(i));
         if (b >= 0 && (B[b].st & 3) == 2) {
-          s_food = (uint16_t)(s_food + 8); B[b].st = 0; mark_tile(B[b].x, B[b].y);
+          s_food = (uint16_t)(s_food + 8); B[b].st = 0;
           s_src |= btype(b) == B_ORCHARD ? 2 : 1;
         }
         break;
@@ -552,14 +536,13 @@ void village_minute(int m, int night) {
         if (sb >= 0 && bsite(sb)) {
           if (++B[sb].st >= need_min(btype(sb))) {
             B[sb].tp &= (uint8_t)~SITE; B[sb].st = btype(sb) == B_PEN ? 2 : 0; changed = 1; s_built_tot++; sb = first_site();
-            mark_tile(B[sb < 0 ? 0 : sb].x, B[sb < 0 ? 0 : sb].y);
           }
         } else set_act(i, A_IDLE);
         break;
       default: break;
     }
   }
-  if (changed) { for (int b = 0; b < MAXB; b++) if (bused(b)) mark_tile(B[b].x, B[b].y); rebuild_homes(); assign_roles(); }
+  if (changed) { rebuild_homes(); assign_roles(); }
   // a lumberjack who cannot reach any tree gathers brushwood and fallen boughs instead: a little wood, never none
   if (m % 30 == 0 && !night && !s_storm)
     for (int i = 0; i < MAXV; i++) { int a = vact(i); if (used(i) && vrole(i) == R_LUMBER && (a == A_IDLE || a == A_GO) && !(V[i].fl & F_WEAK) && !sick(i)) s_wood++; }
@@ -574,7 +557,7 @@ void village_minute(int m, int night) {
         int add = 1 + ((s_rainy || s_storm) && m % 8 == 0 ? 1 : 0);
         s_crop_u += (uint32_t)add;
         int t = (B[b].st >> 2) + add;
-        if (t >= 60) { B[b].st = (uint8_t)((B[b].st & 3) + 1); mark_tile(B[b].x, B[b].y); }
+        if (t >= 60) { B[b].st = (uint8_t)((B[b].st & 3) + 1); }
         else B[b].st = (uint8_t)((B[b].st & 3) | (t << 2));
       }
   }
@@ -615,7 +598,7 @@ void village_minute(int m, int night) {
 // ---------------------------------------------------------------- walking
 static void arrive(int i) {
   switch (vact(i)) {
-    case A_BED: set_act(i, A_SLEEP); mark_tile(V[i].x, V[i].y); break;
+    case A_BED: set_act(i, A_SLEEP); break;
     case A_DRINK: drink(i); set_act(i, A_IDLE); break;
     case A_GO: set_act(i, vrole(i) == R_CARRIER ? A_RET : A_WORK); break;
     case A_RET: s_water = (uint8_t)(s_water > 242 ? 250 : s_water + 8); set_act(i, A_IDLE); break;
@@ -640,11 +623,9 @@ static void move_group(int key, int steps) {
         if (nx >= 0 && ny >= 0 && nx < WM && ny < WM && g_dist[ny * WM + nx] == d - 1 && world_step_ok(x, y, nx, ny)) best = dd;
       }
       if (best < 0) { set_act(i, A_IDLE); break; }
-      mark_tile(x, y);
       world_audit_step(x, y, x + D[best][0], y + D[best][1]);
       V[i].x = (uint8_t)(x + D[best][0]); V[i].y = (uint8_t)(y + D[best][1]);
       V[i].fl = (uint8_t)((V[i].fl & 0x3F) | (best << 6));
-      mark_tile(V[i].x, V[i].y);
     }
   }
 }
@@ -652,17 +633,6 @@ static void move_group(int key, int steps) {
 void village_tick(uint32_t dt, int night) {
   (void)night;
   s_vacc += dt;
-  s_anim_acc += dt;
-  if (s_anim_acc >= ANIM_MS) {
-    s_anim_acc = 0; s_vanim++;
-    for (int i = 0; i < MAXV; i++) {
-      if (!used(i)) continue;
-      int a = vact(i);
-      if (a == A_WORK || a == A_EAT || vrole(i) == R_CHILD || vrole(i) == R_ELDER || sick(i)) mark_tile(V[i].x, V[i].y);
-    }
-    for (int b = 0; b < MAXB; b++) if (bused(b) && fire_at(b)) mark_tile(B[b].x, B[b].y - 1);      // chimney smoke
-    { int mb = mon_b(); if (mb >= 0 && B[mb].st >= 5 && s_phase <= PH_WORSHIP) for (int j = 0; j < 3; j++) mark_tile(B[mb].x + 1, B[mb].y + j); }      // the finished monument glows
-  }
   if (s_vacc < VSTEP_MS) return;
   int steps = (int)(s_vacc / VSTEP_MS);
   if (steps > 24) steps = 24;
@@ -678,10 +648,8 @@ void village_tick(uint32_t dt, int night) {
     if (worship) { int mb = mon_b(); if (mb >= 0) { mbx = B[mb].x + 1; mby = B[mb].y + 1; } }
     int dx = nx - mbx, dy = ny - mby;
     if (!world_walkable(nx, ny) || !world_step_ok(V[i].x, V[i].y, nx, ny) || dx * dx + dy * dy > (worship ? 14 : 64)) continue;
-    mark_tile(V[i].x, V[i].y);
     world_audit_step(V[i].x, V[i].y, nx, ny);
     V[i].x = (uint8_t)nx; V[i].y = (uint8_t)ny; V[i].fl = (uint8_t)((V[i].fl & 0x3F) | (dd << 6));
-    mark_tile(nx, ny);
   }
   int key = 0;
   for (int k = 0; k < MAXV && !key; k++) {
@@ -696,139 +664,30 @@ void village_tick(uint32_t dt, int night) {
   move_group(key, steps);
 }
 
-// ---------------------------------------------------------------- drawing
-static void blit8(uint16_t* out, int y0, int x, int y, const uint8_t* ic) {
-  for (int r = 0; r < 8; r++) {
-    int py = y + r - y0;
-    if (py < 0 || py >= GC_STRIP_H) continue;
-    for (int c = 0; c < 8; c++) {
-      uint8_t v = GC_RD8(ic + r * 4 + (c >> 1));
-      uint8_t p = (c & 1) ? (v & 15) : (v >> 4);
-      if (p && x + c >= 0 && x + c < GC_W) out[py * GC_W + x + c] = g_act[p];
-    }
-  }
-}
+// ---------------------------------------------------------------- drawing helpers (the renderer itself is gfx2.inc.h, at the end)
+static const int8_t TOOL[R_COUNT] = {-1, 0, 1, 2, 3, 4, 5, 6, -1, -1};     // tool sprite by role
 
-static const uint8_t TUNIC[R_COUNT] = {4, 15, 3, 8, 12, 6, 13, 10, 9, 7};
-static const int8_t TOOL[R_COUNT] = {-1, 0, 1, 2, 3, 4, 5, 6, -1, -1};     // GC_TOOLS cell by role
-
-// 1 if stairs lead from tile (x, y) one layer DOWN over its edge e (0 north, 1 east, 2 south, 3 west)
-static int stairs_at(int x, int y, int e) {
+// 1 if a step joins tile (x, y) to the tile one layer DOWN over its edge e (0 north, 1 east, 2 south, 3 west) over a ramp
+static int stairs_raw(int x, int y, int e) {
   static const int8_t D[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
   int nx = x + D[e][0], ny = y + D[e][1];
   if (x < 0 || y < 0 || x >= WM || y >= WM || nx < 0 || ny < 0 || nx >= WM || ny >= WM) return 0;
-  if (e != 2 && stairs_at(x, y, 2)) return 0;       // at a corner one staircase is enough: the one we see best
+  if (e != 2 && stairs_raw(x, y, 2)) return 0;       // at a corner one staircase is enough: the one we see best
   return (world_ramp(x, y) || world_ramp(nx, ny)) && MT_H(g_map[y * WM + x]) == MT_H(g_map[ny * WM + nx]) + 1 && world_walkable(x, y) && world_walkable(nx, ny);
 }
-
-void village_draw(uint16_t* out, int wx0, int wy0) {
-  // ramps: a staircase lies over the edge between the two layers it joins, not on the ramp tile (that is mostly the higher tile, while the
-  // cliff face is drawn on the lower one: up to r8 the stairs stood on the flat ground above the cliff)
-  for (int ty = (wy0 >> 4) - 1; ty <= ((wy0 + GC_STRIP_H - 1) >> 4) + 1; ty++)
-    for (int tx = (wx0 >> 4) - 1; tx <= ((wx0 + GC_W - 1) >> 4) + 1; tx++)
-      for (int e = 0; e < 4; e++) {
-        if (!stairs_at(tx, ty, e)) continue;
-        static const int8_t OX[4] = {0, 8, 0, -8}, OY[4] = {-10, 0, 11, 0};
-        blit_sprite(out, wy0, tx * GC_TILE + OX[e] - wx0, ty * GC_TILE + OY[e], GC_VILLAGE(VA_RAMP + (e & 1)), 0, 0, g_wpal);
-      }
-  draw_forest_ground(out, wx0, wy0);
-  // buildings
-  for (int b = 0; b < MAXB; b++) {
-    if (!bused(b)) continue;
-    int tp = btype(b), var = bvar(b), site = (B[b].tp & SITE) != 0, w, h;
-    bdims(b, &w, &h);
-    int px = B[b].x * GC_TILE, py = B[b].y * GC_TILE;
-    if (py + h * GC_TILE <= wy0 || py >= wy0 + GC_STRIP_H || px + w * GC_TILE <= wx0 || px >= wx0 + GC_W) continue;
-    if (tp == B_MONUMENT) {                      // 3x3 tiles of art: the stage and the type of this world
-      int st = B[b].st, mt = village_mon_type();
-      for (int j = 0; j < 3; j++)
-        for (int i = 0; i < 3; i++) {
-          gc_cell c = st == 0 ? GC_VILLAGE(VA_SITE) : (st == 1 ? GC_MONUMENT(MA_STAGE1 + j * 3 + i) : GC_MONUMENT(MA_BASE + (mt * 4 + st - 2) * 9 + j * 3 + i));
-          blit_sprite(out, wy0, px + i * GC_TILE - wx0, py + j * GC_TILE, c, 0, 0, g_wpal);
-        }
-      continue;
-    }
-    for (int j = 0; j < h; j++)
-      for (int i = 0; i < w; i++) {
-        int cell = -1;
-        if (site) {
-          int stage = B[b].st * 3 / need_min(tp);
-          cell = VA_SITE + (stage > 2 ? 2 : stage);
-          if (tp == B_FISH && ((var & 1) ? j : i) == ((var & 2) ? 0 : 1)) cell = -1;     // the pier is over water
-        } else switch (tp) {
-          case B_TENT: cell = VA_TENT; break;
-          case B_WELL: cell = VA_WELL; break;
-          case B_HUT: cell = VA_HUT + j * 2 + i; break;
-          case B_COTTAGE: cell = (var & 1 ? VA_COTTAGE_T : VA_COTTAGE_W) + j * w + i; break;
-          case B_MANOR: cell = VA_MANOR + j * 3 + i; break;
-          case B_LUMBER: cell = VA_LUMBER + j * 2 + i; break;
-          case B_GRANARY: cell = VA_GRANARY + j * 2 + i; break;
-          case B_SHRINE: cell = VA_SHRINE + j * 2 + i; break;
-          case B_INFIRM: cell = (var ? VA_INFIRM_W : VA_INFIRM) + j * w + i; break;
-          case B_FIELD: cell = VA_FIELD + (B[b].st & 3); break;
-          case B_ORCHARD: cell = VA_ORCHARD + (B[b].st & 3); break;
-          case B_PEN: cell = VA_FENCE + (j == 0 ? 0 : (j == h - 1 ? 6 : 3)) + (i == 0 ? 0 : (i == w - 1 ? 2 : 1)); break;
-          case B_FISH: {
-            int pier = (var & 1) ? j : i, land_at = (var & 2) ? 1 : 0;
-            cell = VA_FISH + (pier == land_at ? 0 : 1);
-            break;
-          }
-          default: break;
-        }
-        int tx = px + i * GC_TILE - wx0, ty = py + j * GC_TILE;
-        if (tp == B_PEN && !site) {      // fenced grass: the animals walk about inside
-          if (cell >= 0) blit_sprite(out, wy0, tx, ty, GC_VILLAGE(cell), 0, 0, g_wpal);
-          int idx = j * w + i, n = B[b].st, kind = (B[b].x + B[b].y) % 3;
-          if (idx < n) blit_sprite(out, wy0, tx, ty, GC_VILLAGE(VA_ANIMAL + kind * 2 + ((s_vanim + idx) & 1)), (idx & 1) != 0, 0, g_wpal);
-          if (idx + w * h < n) blit_sprite(out, wy0, tx - 4, ty - 6, GC_VILLAGE(VA_ANIMAL + kind * 2 + ((s_vanim + idx + 1) & 1)), 1, 0, g_wpal);
-        } else if (cell >= 0) blit_sprite(out, wy0, tx, ty, GC_VILLAGE(cell), 0, 0, g_wpal);
-      }
-  }
-  draw_smoke(out, wx0, wy0);
-  {                                              // the finished monument glows: sparkles rise round it
-    int mb = mon_b();
-    if (mb >= 0 && B[mb].st >= 5 && s_phase <= PH_WORSHIP)
-      for (int k = 0; k < 10; k++) {
-        uint32_t h = mix32((uint32_t)(k * 977 + s_vanim * 131));
-        int sx = B[mb].x * GC_TILE + 4 + (int)(h % 40) - wx0, sy = B[mb].y * GC_TILE + 40 - (int)(((h >> 8) % 36) + ((s_vanim + k) & 3) * 3);
-        int dy = sy - wy0;
-        if (dy < 0 || dy >= GC_STRIP_H - 1 || sx < 0 || sx >= GC_W - 1) continue;
-        uint16_t col = (k & 1) ? g_act[P_WHITE] : g_act[P_YELLOW];
-        out[dy * GC_W + sx] = col; out[dy * GC_W + sx + 1] = col; out[(dy + 1) * GC_W + sx] = col;
-      }
-  }
-  // villagers
-  uint8_t rm[16];
-  // painter's order: villagers lower on the map are drawn after (over) the ones above them
-  for (int row = (wy0 > 0 ? wy0 >> 4 : 0); row <= (wy0 > 0 ? wy0 >> 4 : 0) + 2; row++)
-  for (int i = 0; i < MAXV; i++) {
-    if (!used(i) || V[i].y != row || (vact(i) == A_SLEEP && s_home[i] < MAXB)) continue;      // asleep in a bed: indoors
-    int sx = V[i].x * GC_TILE - wx0, sy = V[i].y * GC_TILE;
-    if (sy + GC_TILE <= wy0 || sy - 10 >= wy0 + GC_STRIP_H || sx + 16 <= 0 || sx >= GC_W) continue;
-    int role = vrole(i), act = vact(i), cls = vcls(i), dir = V[i].fl >> 6;
-    for (int k = 0; k < 16; k++) rm[k] = (uint8_t)k;
-    rm[9] = (uint8_t)((V[i].fl & F_WEAK) ? 14 : (sick(i) ? 4 : TUNIC[role]));
-    rm[5] = (uint8_t)(cls == AGE_ELDER ? 13 : ((V[i].fl & F_FEM) ? 6 : 5));
-    int frame = is_moving(i) ? 1 + ((V[i].x + V[i].y) & 1) : 0;
-    int cell;
-    if (cls == AGE_CHILD) cell = 9 + frame;
-    else cell = (dir == 1 ? 3 : (dir >= 2 ? 6 : 0)) + frame;
-    int bob = (cls == AGE_CHILD && act == A_IDLE && (s_vanim & 1)) ? -1 : 0;
-    if (s_phase == PH_WORSHIP && act == A_WORK) bob = ((s_vanim + i) & 1) ? 2 : 0;      // they bow to the monument
-    blit_sprite(out, wy0, sx, sy + bob, GC_VILLAGERS(cell), dir == 3, rm, g_act);
-    if (act == A_SLEEP) { blit_sprite(out, wy0, sx, sy - 12, GC_ITEMS(6), 0, 0, g_act); continue; }
-    if (act == A_WORK && !(V[i].fl & F_WEAK) && TOOL[role] >= 0) {
-      int tb = (s_vanim & 1) ? 1 : -1;
-      blit8(out, wy0, sx + (dir == 2 ? -5 : 11), sy + 5 + tb, GC_TOOLS(TOOL[role]));
-    } else if (act == A_RET) {
-      blit8(out, wy0, sx + (dir == 2 ? -5 : 11), sy + 7, GC_TOOLS(6));
-    }
-    if (sick(i)) { fill_rect(out, wy0, sx + 7, sy - 6, 2, 5, 0x47E0); fill_rect(out, wy0, sx + 5, sy - 4, 6, 2, 0x47E0); }      // a green cross
-    else if (act == A_EAT) blit8(out, wy0, sx + 4, sy - 7, GC_ICONS(1));
-    else if (role == R_ELDER && act == A_WORK && ((s_vanim & 1) || s_phase == PH_WORSHIP)) blit8(out, wy0, sx + 4, sy - 7 + (((s_vanim + i) & 1) ? 1 : 0), GC_ICONS(0));
-  }
+// 1 if a flight up or down (north/south) touches the tile
+static int stairs_ns(int x, int y) { return stairs_raw(x, y, 0) || stairs_raw(x, y, 2) || stairs_raw(x, y - 1, 2) || stairs_raw(x, y + 1, 0); }
+// 1 if the flight is drawn. Of two parallel east-west flights on the same edge only one is shown, unless that leaves a ramp tile with none.
+static int stairs_at(int x, int y, int e) {
+  if (!stairs_raw(x, y, e)) return 0;
+  if (!(e & 1)) return 1;
+  int above = 0, nx = x + (e == 1 ? 1 : -1);
+  while (stairs_raw(x, y - 1 - above, e)) above++;
+  if (!(above & 1)) return 1;                      // every second one of a run
+  return (world_ramp(x, y) && !stairs_ns(x, y)) || (world_ramp(nx, y) && !stairs_ns(nx, y));
 }
 
+// ---------------------------------------------------------------- numbers for the HUD, queries and tests
 // ---------------------------------------------------------------- numbers for the HUD, queries and tests
 // Buildings with no walkable tile beside them that the village green can reach (uses the shared g_dist)
 static int unreachable_buildings(void) {
@@ -937,7 +796,7 @@ void village_reset(int mix) {
   s_sick = 0; s_src = s_content = s_roles_dirty = 0; s_earned = 0;
   s_phase = PH_PLAY; s_beat = 0; s_peak = 2; s_mon_day = 0; s_built_tot = 0; s_settlers = 0;
   shaman_reset();
-  s_vacc = s_anim_acc = 0; s_vanim = 0; s_rr = 0; s_woke = 0; s_last_plan = 255;
+  s_vacc = 0; s_rr = 0; s_woke = 0; s_last_plan = 255;
   place_start_tent();
   access_free();                       // r7: ramps to the first tent, a shore and a tree, at no cost
   start_well();                        // and a well when no ramp can reach the water
@@ -964,7 +823,7 @@ void village_unpack(const uint8_t* p) {
   if (s_food > 999) s_food = 999;
   if (s_wood > 999) s_wood = 999;
   if (s_faith > 9999) s_faith = 9999;
-  s_deaths = s_births = 0; s_vacc = s_anim_acc = 0; s_vanim = 0; s_rr = 0; s_woke = 0; s_last_plan = 255;
+  s_deaths = s_births = 0; s_vacc = 0; s_rr = 0; s_woke = 0; s_last_plan = 255;
   s_sick = 0; s_src = s_content = s_roles_dirty = 0; s_earned = s_faith;
   shaman_reset();
   int nb = 0;
@@ -1021,7 +880,7 @@ void village_debug(int cmd, int32_t arg) {
     case 4: { int f = arg < 0 ? 0 : (arg > 9999 ? 9999 : arg); s_earned += (uint32_t)(f - (int)s_faith); s_faith = (uint16_t)f; break; }
     case 3: for (int k = 0; k < MAXV; k++) if (used(k)) { set_thirst(k, arg < 0 ? 0 : arg); if (arg >= 28) V[k].fl |= F_WEAK; } break;
     case 5:     // arg = villager index: that villager falls sick; -1: everybody
-      for (int k = 0; k < MAXV; k++) if (used(k) && (arg < 0 || k == arg) && !sick(k)) { s_ill[k] = (uint8_t)((s_ill[k] & 15) | 0x80); s_sick = 1; s_onsets++; mark_tile(V[k].x, V[k].y); }
+      for (int k = 0; k < MAXV; k++) if (used(k) && (arg < 0 || k == arg) && !sick(k)) { s_ill[k] = (uint8_t)((s_ill[k] & 15) | 0x80); s_sick = 1; s_onsets++; }
       s_roles_dirty = 1;
       break;
     case 7: {   // arg = stage 0..5: the monument stands at that stage (laid out on the best spot, no faith asked)
@@ -1039,7 +898,6 @@ void village_debug(int cmd, int32_t arg) {
       }
       B[b].st = (uint8_t)stage;
       s_mon_day = G.s.day;
-      for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) mark_tile(B[b].x + i, B[b].y + j);
       break;
     }
     case 8: village_end_world(arg < 0 ? 0 : (arg > PH_EXTINCT ? PH_EXTINCT : (int)arg)); break;
@@ -1068,6 +926,4 @@ void village_end_world(int phase) {
 
 #include "savepack.inc.h"
 
-#ifdef GC_GFX2
-#include "gfx2.inc.h"     // graphics proof of concept (poc/gfx2); never defined in the firmware build
-#endif
+#include "gfx2.inc.h"     // the renderer: it reads the state above

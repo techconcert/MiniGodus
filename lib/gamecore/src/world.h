@@ -1,8 +1,7 @@
-// The r2 world: 32x32 map (1 byte per tile), the generator, and the per-tile quarter tables the renderer uses.
+// The r2 world: 32x32 map (1 byte per tile), the generator, ramps and path finding.
 // Internal to the game core (not part of gamecore.h). No heap, no libc.
 #pragma once
 #include "gc_internal.h"
-#include "world_art_ids.h"
 
 #define WM 32                       // map is WM x WM tiles
 #define WM_PIX (WM * GC_TILE)       // 512
@@ -19,18 +18,11 @@ enum { CL_TEMPERATE, CL_SAVANNA, CL_NORTHERN, CL_TROPICAL, CL_COUNT };
 enum { SOIL_PLAIN, SOIL_FERTILE, SOIL_DRY, SOIL_BUILT /* a building stands here */ };
 enum { OB_NONE, OB_TREE, OB_BUSH, OB_ROCK };   // OB_BUSH on a water tile is a shoal of fish
 
-// tile kinds for colours: the height, or 8 + 0/1/2 for snow cover on height <= 4 / 5 / 6 (so that snow layers differ)
-enum { KIND_COUNT = 11, KIND_SNOW = 8 };
-
 extern uint8_t g_map[WM * WM];
-extern uint16_t g_wpal[16];     // world palette of the current climate (RGB565, colour depth applied)
-extern uint8_t  g_wframe;       // water shimmer frame 0/1
+extern uint8_t  g_wframe;       // flips twice a second or so: ripples on puddles
 
 struct WorldInfo { uint8_t landform, climate; uint8_t start_x, start_y; char name[12]; };
 extern WorldInfo g_world;
-
-static inline int snow_kind(int h) { return KIND_SNOW + (h >= 6 ? 2 : (h == 5 ? 1 : 0)); }
-static inline int map_kind(uint8_t b) { return (b & MT_SNOW) ? snow_kind(MT_H(b)) : MT_H(b); }
 
 // generator: seed, landform and climate are all fixed by the caller (see world_pick)
 void world_generate(uint32_t seed, int landform, int climate);
@@ -40,14 +32,6 @@ void world_pick_hist(uint32_t seed, const uint8_t* hist_land, const uint8_t* his
 int  world_walkable(int tx, int ty);               // 1 if the shaman may stand there
 int  world_flood_area(int tx, int ty);             // walkable tiles connected to (tx, ty)
 uint32_t world_map_hash(void);
-
-// renderer tables
-void quarts_view(int cam_x, int cam_y);                // quarter table window around the camera (call when the camera moves)
-void quarts_rebuild(int x0, int y0, int x1, int y1);   // the map changed in these tiles (inclusive)
-void quarts_palette(const uint16_t* pal);              // role lookup tables for the current palette
-void quarts_render(uint16_t* out, int wx0, int wy0, int frame);   // terrain of the 240x16 strip whose top is world (wx0, wy0)
-int  quarts_tile_anim(int x, int y);                   // 1 if the tile has a shimmering quarter
-void draw_objects(uint16_t* out, int wx0, int wy0);
 
 // flow field to a target tile (distance in steps, 255 = unreachable); used by the shaman
 extern uint8_t g_dist[WM * WM];

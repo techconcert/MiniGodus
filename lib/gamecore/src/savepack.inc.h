@@ -69,7 +69,7 @@ void village_unpack_head(const uint8_t* p) {
   if (s_fishn > 8) s_fishn = 8;
   for (int k = 0; k < 8; k++) if (k >= s_fishn || s_fish_a[k] >= WM * WM) { s_fish_a[k] = 0xFFFF; s_fish_s[k] = 0; if (k < s_fishn) s_fishn = (uint8_t)k; }
   for (int i = 0; i < 3; i++) if (s_plot[i][0] > WM - 3 || s_plot[i][1] > WM - 3) s_plot[i][0] = s_plot[i][1] = 255;
-  s_vacc = s_anim_acc = 0; s_vanim = 0; s_rr = 0; s_woke = 0; s_last_plan = 255;
+  s_vacc = 0; s_rr = 0; s_woke = 0; s_last_plan = 255;
   s_src = s_content = s_roles_dirty = 0; s_earned = s_faith;
 }
 
@@ -201,5 +201,4 @@ void village_unpack_end(void) {
   rebuild_homes();
   assign_roles();
   if (s_snow_lvl) snow_apply(s_snow_lvl);
-  quarts_rebuild(0, 0, WM - 1, WM - 1);
 }

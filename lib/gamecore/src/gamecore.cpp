@@ -10,10 +10,10 @@
 uint8_t  g_ground[GC_ROWS][GC_COLS];
 uint8_t  g_obj[GC_ROWS][GC_COLS];
 #endif
-uint16_t g_pal[16];
-uint16_t g_wpal[16];    // world palette of the current climate
-uint16_t g_act[16];     // palette for actors and items (wash and tint, no season remap)
-uint16_t g_ui[16];
+#if GQ_TEST_SCENE
+uint16_t g_pal[16];     // the display test's tiles and hero
+#endif
+uint16_t g_ui[16];      // text of the safe mode screen and the test scene
 uint32_t g_dirty;
 char     g_status[4][32];
 int      g_hour, g_min, g_clock_valid;
@@ -80,14 +80,31 @@ static uint16_t make_colour(uint16_t c) {
   return (uint16_t)((curve(r, 31) << 11) | (curve(g, 63) << 5) | curve(b, 31));
 }
 
-// Palette pipeline: base palette -> colour depth curve. (GeekQuest's day tint and season remap are not used yet.)
+// Colour depth. The text colours of the safe mode screen and the test scene get the curve through their palette; the game picture is painted in
+// its own colours and gets the curve pixel by pixel, from three small tables.
+static uint8_t s_cr[32], s_cg[64], s_cb[32];
+
 void build_palettes(void) {
   for (int i = 0; i < 16; i++) {
-    g_ui[i] = g_act[i] = g_pal[i] = make_colour(GC_RD16(&GC_PALETTE[i]));
-    g_wpal[i] = make_colour(GC_RD16(&GC_WPAL[g_world.climate < CL_COUNT ? g_world.climate : 0][i]));
+    g_ui[i] = make_colour(GC_RD16(&GC_PALETTE[i]));
+#if GQ_TEST_SCENE
+    g_pal[i] = g_ui[i];
+#endif
   }
-  g_pal[0] = g_ui[0] = g_act[0] = g_wpal[0] = 0;
-  quarts_palette(g_wpal);
+  g_ui[0] = 0;
+#if GQ_TEST_SCENE
+  g_pal[0] = 0;
+#endif
+  for (int i = 0; i < 32; i++) s_cr[i] = s_cb[i] = (uint8_t)curve(i, 31);
+  for (int i = 0; i < 64; i++) s_cg[i] = (uint8_t)curve(i, 63);
+}
+
+static inline uint32_t deepen(uint32_t c) { return (uint32_t)((s_cr[c >> 11] << 11) | (s_cg[(c >> 5) & 63] << 5) | s_cb[c & 31]); }
+
+__attribute__((optimize("O2")))
+void gc_apply_depth(uint16_t* out) {
+  if (!g_depth) return;
+  for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = (uint16_t)deepen(out[i]);
 }
 
 extern "C" void gc_set_depth(int percent) {
@@ -100,13 +117,7 @@ extern "C" void gc_set_depth(int percent) {
 }
 
 // --------------------------------------------------------------- drawing
-gc_cell sheet_cell(int sheet, int cell) {
-  if (cell < 0) cell = 0;
-  if (sheet == SH_CHARS) return GC_CHARS(cell < GC_CHARS_COUNT ? cell : 0);
-  if (sheet == SH_ITEMS) return GC_ITEMS(cell < GC_ITEMS_COUNT ? cell : 0);
-  return GC_TILES(cell < GC_TILES_COUNT ? cell : 0);
-}
-
+#if GQ_TEST_SCENE
 void blit_tile(uint16_t* out, int x, gc_cell tile, int transparent) {
   for (int r = 0; r < 16; r++) {
     uint16_t* dst = out + r * GC_W + x;
@@ -137,6 +148,8 @@ void blit_sprite(uint16_t* out, int y0, int sx, int sy, gc_cell cell, int flip, 
     }
   }
 }
+
+#endif  // GQ_TEST_SCENE
 
 void fill_rect(uint16_t* out, int y0, int x, int y, int w, int h, uint16_t c) {
   int ya = y - y0, yb = ya + h;
@@ -302,7 +315,7 @@ static void test_render(int s, uint16_t* out) {
   if (g_th.y < y0 + GC_STRIP_H && g_th.y + 16 > y0) {
     static const uint8_t cycle[4] = {0, 1, 0, 2};
     int row = g_th.dir == DIR_RIGHT ? (int)DIR_LEFT : (int)g_th.dir;
-    blit_sprite(out, y0, g_th.x, g_th.y, GC_CHARS(HERO_CELL_BASE[row] + cycle[g_th.step]), g_th.dir == DIR_RIGHT, 0, g_act);
+    blit_sprite(out, y0, g_th.x, g_th.y, GC_CHARS(HERO_CELL_BASE[row] + cycle[g_th.step]), g_th.dir == DIR_RIGHT, 0, g_pal);
   }
   if (s == 0) draw_test_top(out, y0);
   if (s == GC_ROWS - 1) draw_test_bottom(out, y0);

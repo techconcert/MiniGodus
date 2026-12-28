@@ -1,0 +1,834 @@
+// The r8 map renderer, cut out of the game core when r9 replaced it (taken from commit 271f2e0). Nothing compiles this file.
+// Whole functions and blocks, in the order of their source files.
+
+// ===== world.cpp: quarter autotiler and objects =====
+// ------------------------------------------------------------------------------------------------ quarter autotiler
+// Corner based: each 8x8 quarter looks at its own tile and the three tiles that touch its corner (horizontal,
+// vertical, diagonal). The art is painted for the north-west corner; the east quarters are drawn mirrored.
+enum { SH_EH, SH_EV, SH_OUT };
+
+static int fill_art(int kind, int x, int y, int q, int soil) {
+  uint32_t h = hash32((uint32_t)(x * 4 + (q & 1)) * 73856093U ^ (uint32_t)(y * 4 + (q >> 1)) * 19349663U ^ 0x1234U);
+  if (kind <= 1) return ART_FILL_WATER + (int)(h % 4) * 2;
+  if (kind == 2) return ART_FILL_SAND + (int)(h % 4);
+  if (kind == 7) return ART_FILL_ROCK + (int)(h % 4);
+  if (kind >= KIND_SNOW) return ART_FILL_SNOW + (int)(h % 3);
+  int r = (int)(h % 16);
+  if (soil == SOIL_DRY) return ART_FILL_GROUND + (r < 8 ? 0 : (r < 13 ? 1 : 2));
+  if (soil == SOIL_FERTILE) return ART_FILL_GROUND + (r < 3 ? 0 : r < 5 ? 1 : r < 8 ? 2 : r < 11 ? 3 : r < 13 ? 4 : 5);
+  return ART_FILL_GROUND + (r < 5 ? 0 : r < 9 ? 1 : r < 12 ? 2 : r < 14 ? 3 : r < 15 ? 4 : 5);
+}
+
+static int shape_of(int bh, int bv) { return (bh && bv) ? SH_OUT : (bh ? SH_EH : SH_EV); }
+
+// art id of one quarter; *other = kind of the tile it blends with
+static int quarter_art(int x, int y, int qx, int qy, int* other) {
+  uint8_t bx = g_map[TI(x, y)];
+  int hx = MT_H(bx), kx = map_kind(bx), soil = MT_SOIL(bx);
+  int dx = qx ? 1 : -1, dy = qy ? 1 : -1;
+  int nx[3] = {x + dx, x, x + dx}, ny[3] = {y, y + dy, y + dy};   // H, V, D
+  uint8_t nb[3];
+  for (int i = 0; i < 3; i++) {
+    int ax = nx[i] < 0 || nx[i] >= WM ? x : nx[i], ay = ny[i] < 0 || ny[i] >= WM ? y : ny[i];
+    nb[i] = g_map[TI(ax, ay)];
+  }
+  int hi[3], lo[3], any_hi = 0, any_lo = 0;
+  for (int i = 0; i < 3; i++) {
+    hi[i] = MT_H(nb[i]) > hx; lo[i] = MT_H(nb[i]) < hx;
+    any_hi |= hi[i]; any_lo |= lo[i];
+  }
+  *other = kx;
+  int q = qy * 2 + qx;
+  if (any_hi || any_lo) {
+    const int* set = any_hi ? hi : lo;
+    int yi = set[1] ? 1 : (set[0] ? 0 : 2);
+    int hy = MT_H(nb[yi]);
+    *other = map_kind(nb[yi]);
+    int lowmode = any_hi;
+    int lo_h = imin(hx, hy), hi_h = imax(hx, hy);
+    if (lo_h >= 3) {                                   // terraces: cliffs
+      if (lowmode) {
+        if (qy == 0) {
+          if (hi[1]) return hi[0] ? ART_LON + 2 : (hi[2] ? ART_LON + 0 : ART_LON + 1);
+          return hi[0] ? ART_LON + 3 : fill_art(kx, x, y, q, soil);
+        }
+        return hi[0] ? ART_LOS : fill_art(kx, x, y, q, soil);
+      }
+      int bh = lo[0], bv = lo[1];
+      if (!bh && !bv) return fill_art(kx, x, y, q, soil);
+      return (qy == 0 ? ART_UPN : ART_UPS) + shape_of(bh, bv);
+    }
+    int base;
+    if (hi_h <= 1) base = lowmode ? ART_WATER_LOW : ART_WATER_UP;
+    else if (lo_h <= 1) base = lowmode ? ART_SHORE_LOW : ART_SHORE_UP;
+    else base = lowmode ? ART_BEACH_LOW : ART_BEACH_UP;
+    int bh = set[0], bv = set[1];
+    if (!bh && !bv) return fill_art(kx, x, y, q, soil);
+    int step = (base < ART_AN_COUNT) ? 2 : 1;
+    return base + shape_of(bh, bv) * step;
+  }
+  // same height: a snow edge
+  if ((bx | nb[0] | nb[1] | nb[2]) & MT_SNOW) {
+    int diff[3];
+    int any = 0;
+    for (int i = 0; i < 3; i++) { diff[i] = ((nb[i] & MT_SNOW) != 0) != ((bx & MT_SNOW) != 0); any |= diff[i]; }
+    if (any) {
+      int yi = diff[1] ? 1 : (diff[0] ? 0 : 2);
+      *other = map_kind(nb[yi]);
+      int bh = diff[0], bv = diff[1];
+      if (!bh && !bv) return fill_art(kx, x, y, q, soil);
+      return ((bx & MT_SNOW) ? ART_SNOW_UP : ART_SNOW_LOW) + shape_of(bh, bv);
+    }
+  }
+  return fill_art(kx, x, y, q, soil);
+}
+
+static void window_tile(int x, int y) {
+  int i = ((y % WH) * WW + (x % WW)) * 4, dummy;
+  for (int q = 0; q < 4; q++) g_qa[i + q] = (uint8_t)quarter_art(x, y, q & 1, q >> 1, &dummy);
+}
+
+// Moves the window to cover the camera; only the tiles that come into view are computed.
+void quarts_view(int cam_x, int cam_y) {
+  int nx = (cam_x >> 4) < WM - WW ? (cam_x >> 4) : WM - WW, ny = (cam_y >> 4) < WM - WH ? (cam_y >> 4) : WM - WH;
+  if (nx < 0) nx = 0;
+  if (ny < 0) ny = 0;
+  if (nx == g_wx0 && ny == g_wy0) return;
+  int full = g_wx0 < -50 || iabs(nx - g_wx0) >= WW || iabs(ny - g_wy0) >= WH;
+  for (int y = ny; y < ny + WH; y++)
+    for (int x = nx; x < nx + WW; x++)
+      if (full || x < g_wx0 || x >= g_wx0 + WW || y < g_wy0 || y >= g_wy0 + WH) window_tile(x, y);
+  g_wx0 = nx; g_wy0 = ny;
+}
+
+// The map changed in the tiles x0..x1, y0..y1 (inclusive): recompute them and their neighbours where they are in the window.
+void quarts_rebuild(int x0, int y0, int x1, int y1) {
+  if (g_wx0 < -50) return;
+  x0 = imax(g_wx0, x0 - 1); y0 = imax(g_wy0, y0 - 1); x1 = imin(g_wx0 + WW - 1, x1 + 1); y1 = imin(g_wy0 + WH - 1, y1 + 1);
+  for (int y = y0; y <= y1; y++)
+    for (int x = x0; x <= x1; x++) window_tile(x, y);
+}
+
+static inline int in_window(int x, int y) { return g_wx0 >= -50 && x >= g_wx0 && x < g_wx0 + WW && y >= g_wy0 && y < g_wy0 + WH; }
+
+// 1 if tile (x, y) has a shimmering quarter
+int quarts_tile_anim(int x, int y) {
+  for (int q = 0; q < 4; q++) {
+    int a;
+    if (in_window(x, y)) a = g_qa[((y % WH) * WW + (x % WW)) * 4 + q];
+    else { int d; a = quarter_art(x, y, q & 1, q >> 1, &d); }
+    if (a < ART_AN_COUNT) return 1;
+  }
+  return 0;
+}
+
+// Role lookup for a quarter of a tile of kind `own` that blends with kind `oth`: role 1..13 -> RGB565.
+// roles: 1 A dark, 2 A, 3 A light, 4 B dark, 5 B, 6 B light, 7 rim dark, 8 rim light, 9 face dark, 10 face, 11 face light, 12 sparkle, 13 shadow
+static void role_table(uint16_t* l, int own, int oth) {
+  static const uint8_t RAMP[KIND_COUNT][3] = {
+    {2, 2, 3}, {2, 3, 4}, {7, 6, 6}, {8, 9, 10}, {9, 10, 11}, {10, 11, 12}, {11, 12, 12}, {15, 14, 6},
+    {11, 12, 4}, {12, 4, 5}, {4, 5, 5}};            // 8..10: snow on height <= 4 (thin, over green), 5 (icy), 6 (white)
+  static const uint8_t KH[KIND_COUNT] = {0, 1, 2, 3, 4, 5, 6, 7, 4, 5, 6};    // height of a kind
+  const uint16_t* pal = s_pal;
+  const uint8_t* a = RAMP[own]; const uint8_t* b = RAMP[oth];
+  int up = KH[own] > KH[oth] ? own : (KH[own] < KH[oth] ? oth : (own >= KIND_SNOW ? own : oth));   // owner of the cliff face
+  int rock = (up == 7);
+  int snowy = up >= KIND_SNOW;
+  int shore = own <= 1 || oth <= 1;
+  l[0] = pal[0];
+  l[1] = pal[a[0]]; l[2] = pal[a[1]]; l[3] = pal[a[2]];
+  l[4] = pal[b[0]]; l[5] = pal[b[1]]; l[6] = pal[b[2]];
+  l[7] = pal[shore ? 7 : 15];
+  l[8] = pal[5];
+  // face: shadow, earth or rock, and a warm lip (white under snow, never the water-like pale blue)
+  l[9] = pal[15]; l[10] = pal[rock ? 14 : 13]; l[11] = pal[snowy ? 5 : (rock ? 6 : 7)];
+  l[12] = pal[own == 9 ? 5 : (own >= KIND_SNOW ? 4 : 5)];
+  l[13] = pal[15];
+  l[14] = l[2]; l[15] = l[2];
+}
+
+void quarts_palette(const uint16_t* pal) { s_pal = pal; }
+
+// The kind of neighbour a quarter blends with, from its art (fill art: none). snow: the tile is snow covered.
+static int other_kind(int art, int own, int h, int snow) {
+  int lower = snow && h - 1 >= 5 ? snow_kind(h - 1) : (h > 0 ? h - 1 : 0);
+  int upper = snow ? snow_kind(h < 6 ? h + 1 : 6) : (h < 7 ? h + 1 : 7);
+  if (art < ART_FILL_GROUND) {
+    if (art < ART_WATER_UP) return own;
+    if (art < ART_WATER_LOW) return 0;
+    if (art < ART_SHORE_LOW) return 1;
+    return 2;
+  }
+  if (art < ART_BEACH_UP) return own;
+  if (art < ART_BEACH_LOW) return 2;
+  if (art < ART_SNOW_UP) return 3;
+  if (art < ART_SNOW_LOW) return h;                // snow beside grass of the same height
+  if (art < ART_UPN) return snow_kind(h);          // grass beside snow
+  if (art < ART_LON) return lower;
+  return upper;
+}
+
+// Draws the quarters of the strip (240x16) whose top is world pixel row wy0 and whose left is world column wx0.
+void quarts_render(uint16_t* out, int wx0, int wy0, int frame) {
+  uint16_t lut[16];
+  int lut_own = -1, lut_oth = -1;
+  for (int qy = wy0 >> 3; qy <= (wy0 + 15) >> 3; qy++) {
+    int py = qy * 8 - wy0;
+    int r0 = py < 0 ? -py : 0, r1 = py + 8 > GC_STRIP_H ? GC_STRIP_H - py : 8;
+    int ty = qy >> 1, qyi = qy & 1;
+    for (int qx = wx0 >> 3; qx <= (wx0 + GC_W - 1) >> 3; qx++) {
+      int px = qx * 8 - wx0;
+      int c0 = px < 0 ? -px : 0, c1 = px + 8 > GC_W ? GC_W - px : 8;
+      int tx = qx >> 1, qxi = qx & 1, i = TI(tx, ty);
+      int q = qyi * 2 + qxi;
+      int art;
+      if (in_window(tx, ty)) art = g_qa[((ty % WH) * WW + (tx % WW)) * 4 + q];
+      else { int d; art = quarter_art(tx, ty, qxi, qyi, &d); }
+      if (art < ART_AN_COUNT) art |= frame;
+      int own = map_kind(g_map[i]);
+      int oth = other_kind(art & ~(art < ART_AN_COUNT ? 1 : 0), own, MT_H(g_map[i]), (g_map[i] & MT_SNOW) != 0);
+      if (own != lut_own || oth != lut_oth) { role_table(lut, own, oth); lut_own = own; lut_oth = oth; }
+      const uint8_t* src = GC_QUARTS(art);
+      for (int r = r0; r < r1; r++) {
+        uint16_t* dst = out + (py + r) * GC_W + px;
+        uint8_t b0 = GC_RD8(src + r * 4), b1 = GC_RD8(src + r * 4 + 1), b2 = GC_RD8(src + r * 4 + 2), b3 = GC_RD8(src + r * 4 + 3);
+        uint8_t px8[8] = {(uint8_t)(b0 >> 4), (uint8_t)(b0 & 15), (uint8_t)(b1 >> 4), (uint8_t)(b1 & 15),
+                          (uint8_t)(b2 >> 4), (uint8_t)(b2 & 15), (uint8_t)(b3 >> 4), (uint8_t)(b3 & 15)};
+        if (qxi) { for (int c = c0; c < c1; c++) dst[c] = lut[px8[7 - c]]; }
+        else     { for (int c = c0; c < c1; c++) dst[c] = lut[px8[c]]; }
+      }
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ objects
+// objects.png: 0-2 temperate trees, 3-5 savanna, 6-8 northern pines (8 = snowy), 9-11 tropical, 12-15 bushes,
+// 16 boulder, 17 ore boulder, 18-19 fish
+static int object_cell(int x, int y, uint8_t b, int frame) {
+  uint32_t h = hash32((uint32_t)x * 2654435761U ^ (uint32_t)y * 40503U);
+  int o = MT_OBJ(b), c = g_world.climate;
+  if (o == OB_TREE) {
+    int v = (int)(h % 3);
+    if (c == CL_NORTHERN) v = (b & MT_SNOW) ? 2 : (int)(h & 1);
+    if (c == CL_TROPICAL && MT_H(b) == 2) v = (int)(h & 1);      // palms on the beach
+    return c * 3 + v;
+  }
+  if (o == OB_BUSH) return MT_H(b) <= 1 ? 18 + frame : 12 + c;
+  return (h & 3) == 0 ? 17 : 16;
+}
+
+void draw_objects(uint16_t* out, int wx0, int wy0) {
+  int ty0 = (wy0 - 2) >> 4, ty1 = (wy0 + 15 + 6) >> 4, tx0 = (wx0 - 16) >> 4, tx1 = (wx0 + GC_W - 1) >> 4;
+  if (ty0 < 0) ty0 = 0;
+  if (ty1 > WM - 1) ty1 = WM - 1;
+  if (tx0 < 0) tx0 = 0;
+  if (tx1 > WM - 1) tx1 = WM - 1;
+  for (int ty = ty0; ty <= ty1; ty++)
+    for (int tx = tx0; tx <= tx1; tx++) {
+      uint8_t b = g_map[TI(tx, ty)];
+      if (!MT_OBJ(b)) continue;
+      int cell = object_cell(tx, ty, b, g_wframe);
+      // trees stand a little higher than their tile so the crown overlaps the tile above
+      int oy = (MT_OBJ(b) == OB_TREE) ? -3 : 0;
+      blit_sprite(out, wy0, tx * GC_TILE - wx0, ty * GC_TILE + oy, GC_OBJECTS(cell), 0, 0, g_wpal);
+    }
+}
+
+// ===== village.cpp: buildings, villagers, stairs =====
+// ---------------------------------------------------------------- drawing
+static void blit8(uint16_t* out, int y0, int x, int y, const uint8_t* ic) {
+  for (int r = 0; r < 8; r++) {
+    int py = y + r - y0;
+    if (py < 0 || py >= GC_STRIP_H) continue;
+    for (int c = 0; c < 8; c++) {
+      uint8_t v = GC_RD8(ic + r * 4 + (c >> 1));
+      uint8_t p = (c & 1) ? (v & 15) : (v >> 4);
+      if (p && x + c >= 0 && x + c < GC_W) out[py * GC_W + x + c] = g_act[p];
+    }
+  }
+}
+
+static const uint8_t TUNIC[R_COUNT] = {4, 15, 3, 8, 12, 6, 13, 10, 9, 7};
+static const int8_t TOOL[R_COUNT] = {-1, 0, 1, 2, 3, 4, 5, 6, -1, -1};     // GC_TOOLS cell by role
+
+// 1 if stairs lead from tile (x, y) one layer DOWN over its edge e (0 north, 1 east, 2 south, 3 west)
+static int stairs_at(int x, int y, int e) {
+  static const int8_t D[4][2] = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
+  int nx = x + D[e][0], ny = y + D[e][1];
+  if (x < 0 || y < 0 || x >= WM || y >= WM || nx < 0 || ny < 0 || nx >= WM || ny >= WM) return 0;
+  if (e != 2 && stairs_at(x, y, 2)) return 0;       // at a corner one staircase is enough: the one we see best
+  return (world_ramp(x, y) || world_ramp(nx, ny)) && MT_H(g_map[y * WM + x]) == MT_H(g_map[ny * WM + nx]) + 1 && world_walkable(x, y) && world_walkable(nx, ny);
+}
+
+void village_draw(uint16_t* out, int wx0, int wy0) {
+  // ramps: a staircase lies over the edge between the two layers it joins, not on the ramp tile (that is mostly the higher tile, while the
+  // cliff face is drawn on the lower one: up to r8 the stairs stood on the flat ground above the cliff)
+  for (int ty = (wy0 >> 4) - 1; ty <= ((wy0 + GC_STRIP_H - 1) >> 4) + 1; ty++)
+    for (int tx = (wx0 >> 4) - 1; tx <= ((wx0 + GC_W - 1) >> 4) + 1; tx++)
+      for (int e = 0; e < 4; e++) {
+        if (!stairs_at(tx, ty, e)) continue;
+        static const int8_t OX[4] = {0, 8, 0, -8}, OY[4] = {-10, 0, 11, 0};
+        blit_sprite(out, wy0, tx * GC_TILE + OX[e] - wx0, ty * GC_TILE + OY[e], GC_VILLAGE(VA_RAMP + (e & 1)), 0, 0, g_wpal);
+      }
+  draw_forest_ground(out, wx0, wy0);
+  // buildings
+  for (int b = 0; b < MAXB; b++) {
+    if (!bused(b)) continue;
+    int tp = btype(b), var = bvar(b), site = (B[b].tp & SITE) != 0, w, h;
+    bdims(b, &w, &h);
+    int px = B[b].x * GC_TILE, py = B[b].y * GC_TILE;
+    if (py + h * GC_TILE <= wy0 || py >= wy0 + GC_STRIP_H || px + w * GC_TILE <= wx0 || px >= wx0 + GC_W) continue;
+    if (tp == B_MONUMENT) {                      // 3x3 tiles of art: the stage and the type of this world
+      int st = B[b].st, mt = village_mon_type();
+      for (int j = 0; j < 3; j++)
+        for (int i = 0; i < 3; i++) {
+          gc_cell c = st == 0 ? GC_VILLAGE(VA_SITE) : (st == 1 ? GC_MONUMENT(MA_STAGE1 + j * 3 + i) : GC_MONUMENT(MA_BASE + (mt * 4 + st - 2) * 9 + j * 3 + i));
+          blit_sprite(out, wy0, px + i * GC_TILE - wx0, py + j * GC_TILE, c, 0, 0, g_wpal);
+        }
+      continue;
+    }
+    for (int j = 0; j < h; j++)
+      for (int i = 0; i < w; i++) {
+        int cell = -1;
+        if (site) {
+          int stage = B[b].st * 3 / need_min(tp);
+          cell = VA_SITE + (stage > 2 ? 2 : stage);
+          if (tp == B_FISH && ((var & 1) ? j : i) == ((var & 2) ? 0 : 1)) cell = -1;     // the pier is over water
+        } else switch (tp) {
+          case B_TENT: cell = VA_TENT; break;
+          case B_WELL: cell = VA_WELL; break;
+          case B_HUT: cell = VA_HUT + j * 2 + i; break;
+          case B_COTTAGE: cell = (var & 1 ? VA_COTTAGE_T : VA_COTTAGE_W) + j * w + i; break;
+          case B_MANOR: cell = VA_MANOR + j * 3 + i; break;
+          case B_LUMBER: cell = VA_LUMBER + j * 2 + i; break;
+          case B_GRANARY: cell = VA_GRANARY + j * 2 + i; break;
+          case B_SHRINE: cell = VA_SHRINE + j * 2 + i; break;
+          case B_INFIRM: cell = (var ? VA_INFIRM_W : VA_INFIRM) + j * w + i; break;
+          case B_FIELD: cell = VA_FIELD + (B[b].st & 3); break;
+          case B_ORCHARD: cell = VA_ORCHARD + (B[b].st & 3); break;
+          case B_PEN: cell = VA_FENCE + (j == 0 ? 0 : (j == h - 1 ? 6 : 3)) + (i == 0 ? 0 : (i == w - 1 ? 2 : 1)); break;
+          case B_FISH: {
+            int pier = (var & 1) ? j : i, land_at = (var & 2) ? 1 : 0;
+            cell = VA_FISH + (pier == land_at ? 0 : 1);
+            break;
+          }
+          default: break;
+        }
+        int tx = px + i * GC_TILE - wx0, ty = py + j * GC_TILE;
+        if (tp == B_PEN && !site) {      // fenced grass: the animals walk about inside
+          if (cell >= 0) blit_sprite(out, wy0, tx, ty, GC_VILLAGE(cell), 0, 0, g_wpal);
+          int idx = j * w + i, n = B[b].st, kind = (B[b].x + B[b].y) % 3;
+          if (idx < n) blit_sprite(out, wy0, tx, ty, GC_VILLAGE(VA_ANIMAL + kind * 2 + ((s_vanim + idx) & 1)), (idx & 1) != 0, 0, g_wpal);
+          if (idx + w * h < n) blit_sprite(out, wy0, tx - 4, ty - 6, GC_VILLAGE(VA_ANIMAL + kind * 2 + ((s_vanim + idx + 1) & 1)), 1, 0, g_wpal);
+        } else if (cell >= 0) blit_sprite(out, wy0, tx, ty, GC_VILLAGE(cell), 0, 0, g_wpal);
+      }
+  }
+  draw_smoke(out, wx0, wy0);
+  {                                              // the finished monument glows: sparkles rise round it
+    int mb = mon_b();
+    if (mb >= 0 && B[mb].st >= 5 && s_phase <= PH_WORSHIP)
+      for (int k = 0; k < 10; k++) {
+        uint32_t h = mix32((uint32_t)(k * 977 + s_vanim * 131));
+        int sx = B[mb].x * GC_TILE + 4 + (int)(h % 40) - wx0, sy = B[mb].y * GC_TILE + 40 - (int)(((h >> 8) % 36) + ((s_vanim + k) & 3) * 3);
+        int dy = sy - wy0;
+        if (dy < 0 || dy >= GC_STRIP_H - 1 || sx < 0 || sx >= GC_W - 1) continue;
+        uint16_t col = (k & 1) ? g_act[P_WHITE] : g_act[P_YELLOW];
+        out[dy * GC_W + sx] = col; out[dy * GC_W + sx + 1] = col; out[(dy + 1) * GC_W + sx] = col;
+      }
+  }
+  // villagers
+  uint8_t rm[16];
+  // painter's order: villagers lower on the map are drawn after (over) the ones above them
+  for (int row = (wy0 > 0 ? wy0 >> 4 : 0); row <= (wy0 > 0 ? wy0 >> 4 : 0) + 2; row++)
+  for (int i = 0; i < MAXV; i++) {
+    if (!used(i) || V[i].y != row || (vact(i) == A_SLEEP && s_home[i] < MAXB)) continue;      // asleep in a bed: indoors
+    int sx = V[i].x * GC_TILE - wx0, sy = V[i].y * GC_TILE;
+    if (sy + GC_TILE <= wy0 || sy - 10 >= wy0 + GC_STRIP_H || sx + 16 <= 0 || sx >= GC_W) continue;
+    int role = vrole(i), act = vact(i), cls = vcls(i), dir = V[i].fl >> 6;
+    for (int k = 0; k < 16; k++) rm[k] = (uint8_t)k;
+    rm[9] = (uint8_t)((V[i].fl & F_WEAK) ? 14 : (sick(i) ? 4 : TUNIC[role]));
+    rm[5] = (uint8_t)(cls == AGE_ELDER ? 13 : ((V[i].fl & F_FEM) ? 6 : 5));
+    int frame = is_moving(i) ? 1 + ((V[i].x + V[i].y) & 1) : 0;
+    int cell;
+    if (cls == AGE_CHILD) cell = 9 + frame;
+    else cell = (dir == 1 ? 3 : (dir >= 2 ? 6 : 0)) + frame;
+    int bob = (cls == AGE_CHILD && act == A_IDLE && (s_vanim & 1)) ? -1 : 0;
+    if (s_phase == PH_WORSHIP && act == A_WORK) bob = ((s_vanim + i) & 1) ? 2 : 0;      // they bow to the monument
+    blit_sprite(out, wy0, sx, sy + bob, GC_VILLAGERS(cell), dir == 3, rm, g_act);
+    if (act == A_SLEEP) { blit_sprite(out, wy0, sx, sy - 12, GC_ITEMS(6), 0, 0, g_act); continue; }
+    if (act == A_WORK && !(V[i].fl & F_WEAK) && TOOL[role] >= 0) {
+      int tb = (s_vanim & 1) ? 1 : -1;
+      blit8(out, wy0, sx + (dir == 2 ? -5 : 11), sy + 5 + tb, GC_TOOLS(TOOL[role]));
+    } else if (act == A_RET) {
+      blit8(out, wy0, sx + (dir == 2 ? -5 : 11), sy + 7, GC_TOOLS(6));
+    }
+    if (sick(i)) { fill_rect(out, wy0, sx + 7, sy - 6, 2, 5, 0x47E0); fill_rect(out, wy0, sx + 5, sy - 4, 6, 2, 0x47E0); }      // a green cross
+    else if (act == A_EAT) blit8(out, wy0, sx + 4, sy - 7, GC_ICONS(1));
+    else if (role == R_ELDER && act == A_WORK && ((s_vanim & 1) || s_phase == PH_WORSHIP)) blit8(out, wy0, sx + 4, sy - 7 + (((s_vanim + i) & 1) ? 1 : 0), GC_ICONS(0));
+  }
+}
+
+
+// ===== nature.inc.h: stumps, saplings, smoke, weather over the map =====
+// ------------------------------------------------------------------------------------------------ drawing: stumps, saplings, smoke
+static void draw_forest_ground(uint16_t* out, int wx0, int wy0) {
+  for (int k = 0; k < SAP_N; k++) {
+    uint16_t e = s_sap[k];
+    if (e == 0xFFFF) continue;
+    int px = sap_x(e) * GC_TILE - wx0, py = sap_y(e) * GC_TILE;
+    if (py + GC_TILE <= wy0 || py >= wy0 + GC_STRIP_H || px + GC_TILE <= 0 || px >= GC_W) continue;
+    if (!sap_kind(e)) {
+      fill_rect(out, wy0, px + 4, py + 9, 8, 5, g_wpal[13]);
+      fill_rect(out, wy0, px + 4, py + 8, 8, 2, g_wpal[12]);
+      fill_rect(out, wy0, px + 5, py + 8, 5, 1, g_wpal[11]);
+      fill_rect(out, wy0, px + 4, py + 13, 8, 1, g_wpal[15]);
+    } else if (sap_age(e) < 2) {
+      fill_rect(out, wy0, px + 7, py + 10, 2, 4, g_wpal[13]);
+      fill_rect(out, wy0, px + 6, py + 7, 4, 3, g_wpal[3]);
+      fill_rect(out, wy0, px + 7, py + 6, 2, 1, g_wpal[4]);
+    } else {
+      fill_rect(out, wy0, px + 7, py + 8, 2, 6, g_wpal[13]);
+      fill_rect(out, wy0, px + 4, py + 3, 8, 6, g_wpal[3]);
+      fill_rect(out, wy0, px + 5, py + 2, 6, 2, g_wpal[4]);
+      fill_rect(out, wy0, px + 4, py + 8, 8, 1, g_wpal[2]);
+    }
+  }
+}
+
+static void draw_smoke(uint16_t* out, int wx0, int wy0) {
+  static const uint16_t COL[6] = {0xFFFF, 0xEF7D, 0xDEFB, 0xC638, 0xB596, 0xA514};
+  for (int b = 0; b < MAXB; b++) {
+    if (!bused(b) || !fire_at(b)) continue;
+    int w, h;
+    bdims(b, &w, &h);
+    int cxp = B[b].x * GC_TILE + (btype(b) == B_TENT ? 8 : w * GC_TILE - 6) - wx0, base = B[b].y * GC_TILE + 2;
+    if (base - 22 >= wy0 + GC_STRIP_H || base + 2 <= wy0 || cxp + 5 < 0 || cxp >= GC_W) continue;
+    for (int k = 0; k < 3; k++) {
+      int rise = ((int)s_vanim + k * 2) % 6;
+      fill_rect(out, wy0, cxp + ((rise + k) & 1), base - 3 - rise * 3, rise > 3 ? 2 : 3, rise > 3 ? 2 : 3, COL[rise]);
+    }
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ drawing: weather over the map
+static uint32_t mix32(uint32_t h) { h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; return h ^ (h >> 16); }
+static inline uint16_t blend50(uint16_t a, uint16_t b) { return (uint16_t)(((a & 0xF7DE) >> 1) + ((b & 0xF7DE) >> 1)); }
+
+void weather_flash(void) {
+  s_flash = 160;
+  s_bolt_x = (uint8_t)(40 + vrnd() % 160); s_bolt_end = (uint8_t)(90 + vrnd() % 110); s_bolt_seed = vrnd();
+  g_dirty |= MAPSTRIPS;
+}
+
+static int shadows_wanted(int night) {
+  int w = world_weather();
+  if (night || !world_has_reading()) return 0;
+  return w == GQ_W_CLEAR ? 2 : (w == GQ_W_CLOUDY ? 4 : (w == GQ_W_WINDY ? 3 : 0));
+}
+
+void weather_tick(uint32_t dt, int night) {
+  int w = world_weather();
+  int kind = w == GQ_W_RAIN ? 1 : (w == GQ_W_STORM ? 2 : (w == GQ_W_SNOW ? 3 : 0));
+  int n = shadows_wanted(night);
+  uint8_t sig = (uint8_t)(w | (world_has_reading() << 3) | (night << 4));
+  if (sig != s_wlast) { s_wlast = sig; g_dirty |= MAPSTRIPS; }      // fog, clouds, night dimming come and go
+  if (night != s_dim) { s_dim = (uint8_t)night; g_dirty |= MAPSTRIPS; }
+  if (kind != s_pkind) {
+    s_pkind = (uint8_t)kind;
+    s_pn = (uint8_t)(kind == 1 ? 24 : (kind == 2 ? 32 : (kind == 3 ? 24 : 0)));
+    for (int i = 0; i < s_pn; i++) { s_px[i] = (uint8_t)(vrnd() % 240); s_py[i] = (uint8_t)(vrnd() % 208); }
+    g_dirty |= MAPSTRIPS;
+  }
+  if (kind) {
+    s_pacc = (uint16_t)(s_pacc + dt);
+    if (s_pacc >= 150) {         // the whole map is redrawn for every step: 6 to 7 times a second
+      s_pacc = (uint16_t)(s_pacc - 150); s_pstep++;
+      for (int i = 0; i < s_pn; i++) {
+        int x = s_px[i], y = s_py[i];
+        if (kind == 3) { y += 4; x += (((s_pstep + i) & 7) < 4) ? 1 : -1; }
+        else { y += kind == 2 ? 26 : 20; if (kind == 2) x -= 4; }
+        if (x < 0) x += 240;
+        if (x >= 240) x -= 240;
+        if (y >= 208) { y -= 208; if (kind != 3 || (vrnd() & 1)) x = (int)(vrnd() % 240); }
+        s_px[i] = (uint8_t)x; s_py[i] = (uint8_t)y;
+      }
+      g_dirty |= MAPSTRIPS;
+    }
+  }
+  if (kind == 2) {
+    s_bolt_cd = (int16_t)(s_bolt_cd - (int)dt);
+    if (s_bolt_cd <= 0) { weather_flash(); s_bolt_cd = (int16_t)(5000 + (int)(vrnd() % 15000)); }
+  }
+  if (s_flash > 0) { s_flash = (int16_t)(s_flash - (int)dt); if (s_flash <= 0) { s_flash = 0; g_dirty |= MAPSTRIPS; } }
+  if (n) {
+    s_cacc = (uint16_t)(s_cacc + dt);
+    if (s_cacc >= 250) {
+      s_cacc = (uint16_t)(s_cacc - 250); s_cstep++;
+      int cam_x, cam_y;
+      world_cam(&cam_x, &cam_y);
+      for (int i = 0; i < n; i++) {
+        s_cs[i][0] = (int16_t)(s_cs[i][0] + (w == GQ_W_WINDY ? 3 : 1));
+        if ((s_cstep & 3) == 0) s_cs[i][1]++;
+        if (s_cs[i][0] > WM_PIX + 40) s_cs[i][0] = -40;
+        if (s_cs[i][1] > WM_PIX + 20) s_cs[i][1] = -20;
+        int sx = s_cs[i][0] - cam_x, sy = s_cs[i][1] - cam_y + GC_STRIP_H;
+        if (sx > -44 && sx < GC_W + 44) mark_rows(sy - 20, 42);
+      }
+    }
+  }
+}
+
+void weather_ground(uint16_t* out, int wx0, int wy0) {
+  if (s_wet < 16) return;
+  int ty0 = wy0 >> 4, ty1 = (wy0 + GC_STRIP_H - 1) >> 4, tx0 = wx0 >> 4, tx1 = (wx0 + GC_W - 1) >> 4;
+  if (ty0 < 0) ty0 = 0;
+  if (tx0 < 0) tx0 = 0;
+  if (ty1 > WM - 1) ty1 = WM - 1;
+  if (tx1 > WM - 1) tx1 = WM - 1;
+  for (int ty = ty0; ty <= ty1; ty++)
+    for (int tx = tx0; tx <= tx1; tx++) {
+      uint8_t b = g_map[ty * WM + tx];
+      int h = MT_H(b);
+      if (h < 2 || h > 3 || MT_OBJ(b) || MT_SOIL(b) == SOIL_BUILT) continue;        // puddles collect on the low land
+      uint32_t hs = hash2(tx, ty);
+      if ((hs & 255) >= s_wet) continue;
+      int px = tx * GC_TILE + 2 + (int)((hs >> 8) % 5) - wx0, py = ty * GC_TILE + 5 + (int)((hs >> 12) % 6), w = 6 + (int)((hs >> 16) % 3);
+      fill_rect(out, wy0, px + 1, py, w - 2, 1, 0x3C9B);
+      fill_rect(out, wy0, px, py + 1, w, 2, 0x5D9F);
+      fill_rect(out, wy0, px + 1, py + 3, w - 2, 1, 0x3C9B);
+      if (s_rainy || s_storm) fill_rect(out, wy0, px + 2 + g_wframe * 2, py + 1, 2, 1, 0xAF7F);      // ripples
+    }
+}
+
+// Over everything on the map strip s (1..13): haze, cloud shadows, night, lightning, rain and snow.
+void weather_sky(uint16_t* out, int wx0, int wy0, int s) {
+  int w = world_weather(), y0 = s * GC_STRIP_H;
+  int fs = 1 + s_bolt_end / GC_STRIP_H;
+  int flashing = s_flash > 0 && (s == fs || s == fs + 1);
+  if (w == GQ_W_FOG) {
+    const uint16_t fog = 0xCE79;
+    for (int i = 0; i < GC_STRIP_PIXELS; i++) {
+      uint16_t a = blend50(out[i], fog), b = blend50(a, fog);      // a 50% haze, b 75%
+      out[i] = s <= 3 ? b : (s <= 6 ? blend50(a, b) : (s <= 9 ? a : blend50(a, out[i])));      // thicker in the distance (the top of the screen)
+    }
+  }
+  int n = shadows_wanted(s_dim);
+  for (int k = 0; k < n; k++) {
+    int cxp = s_cs[k][0], cyp = s_cs[k][1];
+    int ya = cyp - 18 > wy0 ? cyp - 18 : wy0, yb = cyp + 18 < wy0 + GC_STRIP_H ? cyp + 18 : wy0 + GC_STRIP_H - 1;
+    int xa = cxp - 40 > wx0 ? cxp - 40 : wx0, xb = cxp + 40 < wx0 + GC_W ? cxp + 40 : wx0 + GC_W - 1;
+    for (int y = ya; y <= yb; y++)
+      for (int x = xa; x <= xb; x++) {
+        int dx = x - cxp, dy = y - cyp, v = dx * dx * 324 + dy * dy * 1600;      // an ellipse of 80 x 36 pixels
+        if (v >= 518400) continue;
+        uint16_t* p = &out[(y - wy0) * GC_W + x - wx0];
+        uint16_t c = *p, q = (uint16_t)((c >> 2) & 0x39E7);       // a quarter darker at the edge, three eighths in the middle
+        if (v < 233280) q = (uint16_t)(q + ((c >> 3) & 0x18E3));
+        *p = (uint16_t)(c - q);
+      }
+  }
+  if (s_dim && !flashing)
+    for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = (uint16_t)(((out[i] >> 1) & 0x7BEF) + 0x0003);
+  if (flashing)
+    for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = blend50(out[i], 0xFFFF);
+  if (s_flash > 0) {         // the bolt: a jagged line from the top of the map
+    for (int r = 0; r < GC_STRIP_H; r++) {
+      int my = y0 + r - GC_STRIP_H;
+      if (my < 0 || my > s_bolt_end) continue;
+      int sl = (s_bolt_seed & 1) ? 1 : -1;
+      int x = s_bolt_x + sl * (my / 6) + (int)(mix32(s_bolt_seed + (uint32_t)(my / 12) * 977u) % 15) - 7;
+      int xp = s_bolt_x + sl * ((my - 1) / 6) + (int)(mix32(s_bolt_seed + (uint32_t)((my - 1 < 0 ? 0 : my - 1) / 12) * 977u) % 15) - 7;
+      int a = x < xp ? x : xp, b = (x < xp ? xp : x) + 1;
+      for (int c = a; c <= b + 1; c++) if (c >= 0 && c < GC_W) out[r * GC_W + c] = (c == a || c == b + 1) ? 0xFFE0 : 0xFFFF;
+    }
+  }
+  if (s_pkind == 3) {
+    for (int i = 0; i < s_pn; i++) {
+      int ay = GC_STRIP_H + s_py[i], x = s_px[i];
+      for (int r = 0; r < 2; r++) {
+        int yy = ay + r - y0;
+        if (yy < 0 || yy >= GC_STRIP_H) continue;
+        out[yy * GC_W + x] = 0xFFFF;
+        if (x + 1 < GC_W) out[yy * GC_W + x + 1] = 0xFFFF;
+      }
+    }
+  } else if (s_pkind) {
+    int len = s_pkind == 2 ? 6 : 4;
+    for (int i = 0; i < s_pn; i++) {
+      int ay = GC_STRIP_H + s_py[i];
+      for (int r = 0; r < len; r++) {
+        int yy = ay + r - y0, x = s_px[i] - (s_pkind == 2 ? r / 2 : 0);
+        if (yy < 0 || yy >= GC_STRIP_H || x < 0 || x >= GC_W) continue;
+        out[yy * GC_W + x] = r == len - 1 ? 0xDF7F : 0x9E7F;
+      }
+    }
+  }
+}
+
+// ===== godus.cpp: weather icon, top bar, band, summary, world_render =====
+// -------------------------------------------------------------------- drawing
+static void cloud(uint16_t* out, int y0, int x, int y, uint16_t c) {
+  fill_rect(out, y0, x + 2, y + 4, 9, 5, c);
+  fill_rect(out, y0, x + 4, y + 2, 4, 3, c);
+  fill_rect(out, y0, x + 1, y + 5, 11, 3, c);
+}
+
+// A 13x13 weather icon.
+static void weather_icon(uint16_t* out, int y0, int x, int y, int w, int night) {
+  const uint16_t YEL = 0xFFE0, WHT = 0xFFFF, GRY = 0xC618, DGR = 0x8410, BLU = 0x5D9F;
+  switch (w) {
+    case GQ_W_CLEAR:
+      if (night) {
+        fill_rect(out, y0, x + 3, y + 1, 6, 11, WHT); fill_rect(out, y0, x + 2, y + 3, 8, 7, WHT);
+        fill_rect(out, y0, x + 6, y + 2, 4, 9, g_ui[P_OUTLINE]);
+      } else {
+        fill_rect(out, y0, x + 3, y + 2, 7, 9, YEL); fill_rect(out, y0, x + 2, y + 3, 9, 7, YEL);
+        fill_rect(out, y0, x + 6, y, 1, 2, YEL); fill_rect(out, y0, x + 6, y + 11, 1, 2, YEL);
+        fill_rect(out, y0, x, y + 6, 2, 1, YEL); fill_rect(out, y0, x + 11, y + 6, 2, 1, YEL);
+      }
+      break;
+    case GQ_W_CLOUDY: cloud(out, y0, x, y + 1, GRY); break;
+    case GQ_W_RAIN:
+      cloud(out, y0, x, y, GRY);
+      fill_rect(out, y0, x + 3, y + 10, 1, 3, BLU); fill_rect(out, y0, x + 6, y + 10, 1, 3, BLU); fill_rect(out, y0, x + 9, y + 10, 1, 3, BLU);
+      break;
+    case GQ_W_STORM:
+      cloud(out, y0, x, y, DGR);
+      fill_rect(out, y0, x + 6, y + 8, 2, 2, YEL); fill_rect(out, y0, x + 5, y + 10, 2, 2, YEL); fill_rect(out, y0, x + 4, y + 12, 1, 1, YEL);
+      break;
+    case GQ_W_FOG:
+      fill_rect(out, y0, x + 1, y + 3, 11, 1, GRY); fill_rect(out, y0, x + 2, y + 6, 10, 1, GRY); fill_rect(out, y0, x, y + 9, 11, 1, GRY);
+      break;
+    case GQ_W_SNOW:
+      cloud(out, y0, x, y, GRY);
+      fill_rect(out, y0, x + 3, y + 10, 2, 2, WHT); fill_rect(out, y0, x + 7, y + 10, 2, 2, WHT); fill_rect(out, y0, x + 5, y + 12, 1, 1, WHT);
+      break;
+    default:   // windy
+      fill_rect(out, y0, x, y + 3, 9, 1, WHT); fill_rect(out, y0, x + 9, y + 2, 2, 1, WHT); fill_rect(out, y0, x + 10, y + 3, 1, 2, WHT);
+      fill_rect(out, y0, x + 2, y + 6, 10, 1, WHT); fill_rect(out, y0, x + 1, y + 9, 8, 1, WHT);
+      break;
+  }
+}
+
+static int put_num(char* p, int n) {      // 0..9999
+  if (n < 0) n = 0;
+  if (n > 9999) n = 9999;
+  int k = 0;
+  if (n >= 1000) p[k++] = (char)('0' + n / 1000);
+  if (n >= 100) p[k++] = (char)('0' + (n / 100) % 10);
+  if (n >= 10) p[k++] = (char)('0' + (n / 10) % 10);
+  p[k++] = (char)('0' + n % 10);
+  p[k] = 0;
+  return k;
+}
+
+// Left (r7): two counters at a time, each as tall as the clock: the 8x8 icon doubled to 16x16 and digits of the clock's size. The pairs
+// alternate every 3.5 s: faith and population, then food and wood. 9999 faith and 48 villagers (or 999 food and 999 wood) end at x = 110 or less.
+static int draw_counter(uint16_t* out, int y0, int x, int id) {
+  const uint8_t* ic = GC_ICONS(id);
+  for (int r = 0; r < 16; r++) {
+    int py = r - y0;
+    if (py < 0 || py >= GC_STRIP_H) continue;
+    for (int c = 0; c < 16; c++) {
+      uint8_t v = GC_RD8(ic + (r >> 1) * 4 + (c >> 2));
+      uint8_t p = ((c >> 1) & 1) ? (v & 15) : (v >> 4);
+      if (p) out[py * GC_W + x + c] = g_ui[p];
+    }
+  }
+  char nb[5];
+  int len = put_num(nb, village_stat(HUD_STAT[id]));
+  draw_text(out, y0, x + 17, 1, nb, g_ui[P_WHITE], 2, 0);
+  return x + 17 + len * 12;
+}
+static int draw_counters(uint16_t* out, int y0) {
+  static const uint8_t ORDER[4] = {0, 3, 1, 2};         // icon ids: 0 faith, 1 food, 2 wood, 3 population
+  int pair = (s_hud_alt & 1) * 2;
+  int x = draw_counter(out, y0, 1, ORDER[pair]);
+  return draw_counter(out, y0, x + 3, ORDER[pair + 1]);
+}
+
+static void draw_top(uint16_t* out, int y0) {
+  const uint16_t ink = g_ui[P_WHITE];
+  fill_rect(out, y0, 0, 0, GC_W, GC_STRIP_H, g_ui[P_OUTLINE]);
+  int left_end = draw_counters(out, y0);
+  char t[6] = {'-', '-', ':', '-', '-', 0};
+  if (g_clock_valid) { fmt2(t, g_hour); fmt2(t + 3, g_min); }
+  // r8: resources | weather icon + temperature | clock at the right edge, with two character widths (24 px) between temperature and clock.
+  // The temperature has no unit (the settings page says which one is shown). Only a three-character temperature (-10, 100) beside the widest left pair (9999 faith, 48 villagers) makes the gap shrink, to what is free.
+  int deg, f;
+  char tb[8];
+  int len = 0;
+  if (world_temp(&deg, &f)) {
+    int a = deg < 0 ? -deg : deg;
+    if (deg < 0) tb[len++] = '-';
+    if (a >= 100) tb[len++] = (char)('0' + a / 100);
+    if (a >= 10) tb[len++] = (char)('0' + (a / 10) % 10);
+    tb[len++] = (char)('0' + a % 10);
+  } else {
+    tb[len++] = '-'; tb[len++] = '-';
+  }
+  tb[len] = 0;
+  int cx0 = GC_W - 2 - 60;                             // the clock, right aligned
+  int gap = cx0 - len * 12 - 17 - left_end - 2;        // room between the pair and the icon (2 px stay free)
+  gap = gap > 24 ? 24 : (gap < 0 ? 0 : gap);
+  int tx = cx0 - gap - len * 12;
+#ifdef GC_GFX2
+  if (g_gfx2) {
+    static const uint8_t ORDER[4] = {0, 3, 1, 2};
+    G2Top g;
+    for (int k = 0; k < 2; k++) { g.icon[k] = ORDER[(s_hud_alt & 1) * 2 + k]; put_num(g.num[k], village_stat(HUD_STAT[g.icon[k]])); }
+    str_copy(g.temp, tb, 8); str_copy(g.clock, t, 6);
+    g.tx = tx; g.cx = cx0; g.wx = world_weather(); g.night = (G.live_flags & GC_WXF_NIGHT) || is_night() || want_bed();
+    gfx2_top(out, &g);
+    return;
+  }
+#endif
+  draw_text(out, y0, tx, 1, tb, ink, 2, 0);
+  weather_icon(out, y0, tx - 17, 2, world_weather(), ((G.live_flags & GC_WXF_NIGHT) || is_night() || want_bed()) ? 1 : 0);
+  draw_text(out, y0, cx0, 1, t, ink, 2, 0);
+}
+
+static void draw_band(uint16_t* out, int y0) {
+  fill_rect(out, y0, 0, y0, GC_W, GC_STRIP_H, g_ui[P_OUTLINE]);
+  char buf[40];
+  if (s_band_cur == 4) {
+    int n = G.s.day + 1, p = 0;
+    static const char H[] = "DAY ";
+    for (int i = 0; H[i]; i++) buf[p++] = H[i];
+    if (n >= 10000) n = 9999;
+    if (n >= 1000) buf[p++] = (char)('0' + n / 1000);
+    if (n >= 100) buf[p++] = (char)('0' + (n / 100) % 10);
+    if (n >= 10) buf[p++] = (char)('0' + (n / 10) % 10);
+    buf[p++] = (char)('0' + n % 10);
+    static const char T[] = " OF ";
+    for (int i = 0; T[i]; i++) buf[p++] = T[i];
+    for (int i = 0; g_world.name[i] && p < 38; i++) buf[p++] = g_world.name[i];
+    buf[p] = 0;
+  } else if (s_band_cur == 5) {
+    str_copy(buf, world_state_label(), 32);
+  } else {
+    str_copy(buf, g_status[s_band_cur], 32);
+  }
+#ifdef GC_GFX2
+  if (g_gfx2) { gfx2_band(out, buf); return; }
+#endif
+  int len = str_len(buf);
+  int scale = len > 19 ? 1 : 2;
+  int x = (GC_W - len * 6 * scale) / 2;
+  if (x < 2) x = 2;
+  draw_text(out, y0, x, y0 + (scale == 2 ? 1 : 4), buf, g_ui[P_WHITE], scale, 0);
+}
+
+// The summary screen (a whole 240x240 picture): world name, days, peak population, births, deaths, buildings built.
+static void draw_value_row(uint16_t* out, int y0, int y, const char* label, int v) {
+  char nb[6];
+  int len = put_num(nb, v);
+  draw_text(out, y0, 14, y, label, g_ui[P_WHITE], 2, 0);
+  draw_text(out, y0, GC_W - 14 - len * 12, y, nb, g_ui[P_YELLOW], 2, 0);
+}
+
+static void draw_summary(int s, uint16_t* out) {
+  int y0 = s * GC_STRIP_H;
+  fill_rect(out, y0, 0, y0, GC_W, GC_STRIP_H, g_ui[P_OUTLINE]);
+  const uint16_t gold = g_ui[P_YELLOW];
+  fill_rect(out, y0, 3, 3, GC_W - 6, 1, gold); fill_rect(out, y0, 3, GC_H - 4, GC_W - 6, 1, gold);
+  fill_rect(out, y0, 3, 3, 1, GC_H - 6, gold); fill_rect(out, y0, GC_W - 4, 3, 1, GC_H - 6, gold);
+  int ext = village_phase() == PH_EXTINCT;
+  const char* t1 = ext ? "THE VILLAGE IS GONE" : "THE MONUMENT STANDS";
+  draw_text(out, y0, (GC_W - str_len(t1) * 12) / 2, 10, t1, gold, 2, 0);
+  const char* nm = g_world.name;
+  draw_text(out, y0, (GC_W - str_len(nm) * 12) / 2, 30, nm, g_ui[P_WHITE], 2, 0);
+  // the monument as it stood, 48x48
+  int mx, my;
+  if (village_mon_pos(&mx, &my)) {
+    int st = village_mon_stage(), mt = village_mon_type();
+    for (int j = 0; j < 3; j++) {
+      int py = 52 + j * GC_TILE;
+      if (py + GC_TILE <= y0 || py >= y0 + GC_STRIP_H) continue;
+      for (int i = 0; i < 3; i++) {
+        gc_cell c = st == 0 ? GC_VILLAGE(VA_SITE) : (st == 1 ? GC_MONUMENT(MA_STAGE1 + j * 3 + i) : GC_MONUMENT(MA_BASE + (mt * 4 + st - 2) * 9 + j * 3 + i));
+        blit_sprite(out, y0, 96 + i * GC_TILE, py, c, 0, 0, g_wpal);
+      }
+    }
+  }
+  else {                                                     // no monument stands: a cairn of three stones where it would have been
+    const uint16_t gr = g_ui[P_GREY], wh = g_ui[P_WHITE], ol = g_ui[P_OUTLINE];
+    fill_rect(out, y0, 88, 96, 64, 2, gr);
+    fill_rect(out, y0, 104, 82, 32, 14, gr);  fill_rect(out, y0, 104, 82, 32, 1, wh); fill_rect(out, y0, 119, 82, 2, 14, ol);
+    fill_rect(out, y0, 111, 70, 18, 12, wh);  fill_rect(out, y0, 111, 81, 18, 1, ol);
+    fill_rect(out, y0, 116, 60, 8, 10, gr);   fill_rect(out, y0, 116, 69, 8, 1, ol);
+  }
+  draw_value_row(out, y0, 108, "DAYS", G.s.day + 1);
+  draw_value_row(out, y0, 128, "PEAK VILLAGERS", village_stat(253));
+  draw_value_row(out, y0, 148, "BIRTHS", village_stat(12));
+  draw_value_row(out, y0, 168, "DEATHS", village_stat(11));
+  draw_value_row(out, y0, 188, "BUILT", village_stat(254));
+  const char* t2 = "A NEW WORLD AT DAWN";
+  draw_text(out, y0, (GC_W - str_len(t2) * 6) / 2, 218, t2, g_ui[P_GREY], 1, 0);
+}
+
+void world_render(int s, uint16_t* out) {
+  int y0 = s * GC_STRIP_H;
+  if (s_ph_seen >= PH_DONE) { draw_summary(s, out); return; }
+  if (s == 0) { draw_top(out, y0); return; }
+  if (s == BAND_STRIP) { draw_band(out, y0); return; }
+  int wx0 = s_cam_x, wy0 = s_cam_y + y0 - GC_STRIP_H;
+#ifdef GC_GFX2
+  if (g_gfx2) {
+    int pray = idle_standing() && s_spot_k <= 2, cast = s_sh.act == GQ_ACT_CAST;
+    G2Shaman g = {s_sh.x, s_sh.y, s_sh.dir, s_moving, s_sh.act == GQ_ACT_SLEEP, cast || (pray && s_idle_ph), pray, cast ? s_cast : -1, s_wtx, s_wty, robe_now()};
+    gfx2_map(out, wx0, wy0, s, &g);
+    return;
+  }
+#endif
+  quarts_render(out, wx0, wy0, g_wframe);
+  weather_ground(out, wx0, wy0);
+  draw_objects(out, wx0, wy0);
+  village_draw(out, wx0, wy0);
+  // the shaman, and a Z over his head in bed
+  int sx = s_sh.x - wx0;
+  if (s_sh.y < wy0 + GC_STRIP_H && s_sh.y + 16 > wy0) {
+    static const uint8_t cycle[4] = {0, 1, 0, 2};
+    if (s_sh.act == GQ_ACT_SLEEP) {
+      fill_rect(out, wy0, sx + 1, s_sh.y + 9, 14, 6, 0xA145);     // a blanket
+      blit_sprite(out, wy0, sx, s_sh.y + 2, GC_SHAMAN(0), 0, 0, g_act);
+    } else {
+      int row = s_sh.dir == DIR_RIGHT ? (int)DIR_LEFT : (int)s_sh.dir;
+      int cell = (row == DIR_DOWN ? 0 : row == DIR_UP ? 3 : 6) + cycle[s_sh.step];
+      if (s_sh.act == GQ_ACT_CAST) cell = 9 + (row == DIR_DOWN ? 0 : row == DIR_UP ? 2 : 4) + ((s_cast / 160) & 1);
+      else if (idle_standing()) {
+        if (s_spot_k <= 2) cell = 9 + (row == DIR_DOWN ? 0 : row == DIR_UP ? 2 : 4) + s_idle_ph;      // praying and blessing: the staff goes up and down
+        else cell += s_idle_ph;                                                                         // a shuffle
+      }
+      uint8_t rm[16];
+      for (int k = 0; k < 16; k++) rm[k] = (uint8_t)k;
+      rm[12] = ROBES[robe_now()];
+      blit_sprite(out, wy0, sx, s_sh.y, GC_SHAMAN(cell), s_sh.dir == DIR_RIGHT, rm, g_act);
+    }
+  }
+  if (idle_standing() && s_spot_k <= 2) {      // a little glow beside the raised staff
+    int gx = sx + 12 - s_idle_ph * 2, gy = s_sh.y + 1 + s_idle_ph * 3 - wy0;
+    for (int k = 0; k < 3; k++) {
+      int px = gx + (k == 1 ? 3 : 0), py = gy + k * 2 - (s_idle_ph ? 2 : 0);
+      if (px >= 0 && px < GC_W && py >= 0 && py < GC_STRIP_H) out[py * GC_W + px] = (k & 1) ? g_act[P_WHITE] : g_act[P_YELLOW];
+    }
+  }
+  if (s_sh.act == GQ_ACT_CAST) {              // sparkles round the tile that changes
+    int ox = s_wtx * GC_TILE - wx0, oy = s_wty * GC_TILE;
+    for (int k = 0; k < 7; k++) {
+      uint32_t h = (uint32_t)(k * 2654435761u) ^ (uint32_t)((s_cast / 80) * 40503u + 977u);
+      h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+      int px = ox - 2 + (int)(h % 20), py = oy - 2 - (int)((h >> 8) % 20) + 10 + (int)(((CAST_MS - s_cast) / 40) % 6) * -1;
+      uint16_t col = (h >> 17) & 1 ? g_act[P_WHITE] : g_act[P_YELLOW];
+      int dy = py - wy0;
+      if (dy >= 0 && dy < GC_STRIP_H && px >= 0 && px < GC_W) {
+        out[dy * GC_W + px] = col;
+        if (dy + 1 < GC_STRIP_H && (k & 1)) out[(dy + 1) * GC_W + px] = col;
+      }
+    }
+  }
+  if (s_sh.act == GQ_ACT_SLEEP && s_sh.y - 14 < wy0 + GC_STRIP_H && s_sh.y + 2 > wy0)
+    blit_sprite(out, wy0, sx, s_sh.y - 14, GC_ITEMS(6), 0, 0, g_act);   // Z z z
+  weather_sky(out, wx0, wy0, s);
+}
+

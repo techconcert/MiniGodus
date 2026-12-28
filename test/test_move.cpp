@@ -74,7 +74,6 @@ static void test_ramp_drawn() {
     gc_debug(GQ_DBG_ADD_VILLAGERS, 0);
     for (int y = 8; y < 14; y++) for (int x = 20; x < 28; x++) set_tile(x, y, y < 11 ? 5 : 4);       // a terrace with its cliff, far from the green
     for (int i = 0; i < WM * WM / 8; i++) g_ramp[i] = 0;
-    quarts_rebuild(0, 0, WM - 1, WM - 1);
     gc_debug(GQ_DBG_SET_CAM, 250 + 1024 * 100);
     gc_set_clock(mode == 2 ? 23 : 12, 0, 1);
     if (mode == 0) gc_debug(GQ_DBG_WEATHER, GQ_W_CLEAR);

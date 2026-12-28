@@ -1,9 +1,6 @@
 #include "gamecore.h"
 #include "gq_types.h"
 extern "C" void sim_write(const char*, int);
-#ifdef GC_GFX2
-extern int g_gfx2;
-#endif
 extern "C" void* memcpy(void*d,const void*s,unsigned n){char*a=(char*)d;const char*b=(const char*)s;while(n--)*a++=*b++;return d;}
 extern "C" void* memset(void*d,int v,unsigned n){char*a=(char*)d;while(n--)*a++=(char)v;return d;}
 extern "C" int memcmp(const void*d,const void*s,unsigned n){const unsigned char*a=(const unsigned char*)d,*b=(const unsigned char*)s;for(;n--;a++,b++)if(*a!=*b)return *a-*b;return 0;}
@@ -17,11 +14,8 @@ int main(){
   for(int k=0;k<3;k++){
     gc_init(GC_SCENE_VILLAGE,seeds[k],1);gc_set_depth(40);gc_set_clock(11,0,1);gc_debug(GQ_DBG_ADD_VILLAGERS,24);
     for(int m=0;m<9;m++){gc_debug(GQ_DBG_WOOD,500);gc_debug(GQ_DBG_FAITH,900);for(int i=0;i<40;i++)gc_tick(250);}
-#ifdef GC_GFX2
-    for(g_gfx2=0;g_gfx2<2;g_gfx2++){num(g_gfx2?"new ":"r8  ",frame());}
+    num("day   ",frame());
     gc_set_clock(23,0,1);gc_tick(100);
-    for(g_gfx2=0;g_gfx2<2;g_gfx2++){num(g_gfx2?"new night ":"r8 night  ",frame());}
-    g_gfx2=0;
-#endif
+    num("night ",frame());
   }
 }
