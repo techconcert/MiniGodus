@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>MiniGodus graphics comparison</title>
+<meta name="claude:search" content="Before and after comparison of the graphics of MiniGodus, a small self-playing god game for a 240x240 desk clock. Three live pixel-art scenes run side by side: a village by day, a tropical coast and a snowy night. A viewer can switch to a sliding divider or to real clock size, pause, and read what a full graphics refactor would take.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@600;700&family=Nunito+Sans:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#bfeee4,#0c2f38);--ink:light-dark(#0e2f3a,#e2f7f0);--soft:light-dark(#2f5a62,#a5cfca);--deep:light-dark(#0f5a72,#082129);--on:#f2fffa;--clay:light-dark(#b8431f,#ff9a6a);--line:light-dark(#86cfc4,#22525c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Nunito Sans",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3vw,40px) max(4vw,16px)}.in{max-width:1240px;margin:auto}
+h1,h2{font-family:"Pixelify Sans","Nunito Sans",sans-serif;font-weight:700;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,5vw,48px)}h2{font-size:clamp(25px,3vw,32px)}
+p{margin:8px 0 0;max-width:68ch}
+.bar{display:flex;flex-wrap:wrap;gap:10px;margin-top:18px}
+fieldset{display:flex;flex-wrap:wrap;border:0;margin:0;padding:4px;background:var(--deep);border-radius:10px;gap:4px}
+button{font:600 16px "Nunito Sans",sans-serif;min-height:44px;padding:0 16px;border:0;border-radius:7px;background:none;color:var(--on);cursor:pointer}
+button[aria-pressed=true]{background:var(--on);color:#0f3a48}
+#pause{background:var(--deep);border-radius:10px}
+:focus-visible{outline:3px solid var(--clay);outline-offset:2px}
+section{padding-top:clamp(26px,4vw,48px)}section:first-of-type{padding-top:22px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:clamp(8px,1.4vw,18px);margin-top:12px}
+figure{margin:0}figcaption{font-weight:800;padding-bottom:5px}
+canvas{display:block;width:100%;aspect-ratio:1;border-radius:6px;background:#0a1420}
+.size .pair{grid-template-columns:240px 240px;justify-content:start}.size canvas{border-radius:0}
+.wipe .pair{display:block;position:relative;max-width:min(860px,88vh)}
+.wipe figure+figure{position:absolute;inset:0}.wipe figure+figure canvas{clip-path:inset(0 0 0 var(--x,50%))}
+.wipe figcaption{position:absolute;z-index:2;top:9%;left:10px;padding:2px 10px;background:#082129cc;color:#fff;border-radius:6px}
+.wipe figure+figure figcaption{left:auto;right:10px}
+.grip{display:none}.wipe .grip{display:block;position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;z-index:3;touch-action:pan-y}
+.wipe .pair::after{content:"";position:absolute;top:0;bottom:0;left:calc(var(--x,50%) - 2px);width:4px;background:#fff;box-shadow:0 0 0 1px #0008;z-index:2}
+.wipe .pair:focus-within{outline:3px solid var(--clay);outline-offset:3px}
+.cost{background:var(--deep);color:var(--on);margin-top:clamp(28px,5vw,60px)}
+.nums{display:grid;grid-template-columns:repeat(3,1fr);gap:22px 34px;margin-top:20px}
+.nums b{display:block;font:700 clamp(30px,4vw,44px)/1.1 "Pixelify Sans",sans-serif;color:#ffc9a8}
+.nums p{margin-top:4px}
+@media(max-width:620px){.nums{grid-template-columns:1fr}.side .pair{grid-template-columns:1fr}.size .pair{grid-template-columns:240px}}
+</style></head><body class="side">
+<div class="band"><div class="in">
+<h1>MiniGodus, before and after</h1>
+<p>Each pair is one running game, drawn twice from the same moment: once by the current r8 graphics, once by the new ones. Only the drawing differs.</p>
+<div class="bar"><fieldset id="view" aria-label="View"><button data-v="side" aria-pressed="true">Side by side</button><button data-v="wipe" aria-pressed="false">Slider</button><button data-v="size" aria-pressed="false">240 px actual pixels</button></fieldset><button id="pause">Pause</button></div>
+<p id="err" role="alert" hidden></p>
+<main id="scenes"></main>
+</div></div>
+<div class="band cost"><div class="in">
+<h2>What a full refactor would take</h2>
+<div class="nums">
+<div><b>9 to 12x</b><p>the drawing work per frame today, measured on a computer, not on the clock. Terrain is most of it. This is the main risk: it has to be cut several times over before the clock can hold a smooth frame rate.</p></div>
+<div><b>+64 KB</b><p>of program size before cleanup. The r8 build has 27 KB left under the 470 KB check, and all the old art together is 40 KB, so nearly all of it has to come out as the new art goes in.</p></div>
+<div><b>+2.6 KB</b><p>of memory, from about 31 KB free when last read on the clock (r1). The planned floor is 22 KB.</p></div>
+</div>
+<p style="margin-top:22px">Not redrawn yet: four of the five monuments, the part-built monument stages, fog, rain, storms and the summary screen. Savanna worlds have new art that has not been reviewed. A full animal pen shows at most eight animals in the new version, and the sleeping shaman has gained a campfire.</p>
+</div></div>
+<script>
+{
+const WASM="__WASM__",STATES=__STATES__;
+const S=[["Village by day","Temperate island, day 20, 36 villagers"],["Worship day on the coast","Tropical world, the finished temple"],["Snowy night","Northern world, 23:00, -4 degrees"]];
+const $=q=>document.querySelector(q),main=$("#scenes");
+main.innerHTML=S.map(([t,d],n)=>`<section><h2>${t}</h2><p>${d}</p><div class="pair" id="p${n}">${["Before","After"].map(k=>`<figure><figcaption>${k}</figcaption><canvas width="960" height="960" role="img" aria-label="${t}, ${k.toLowerCase()}"></canvas></figure>`).join("")}<input class="grip" id="g${n}" type="range" min="0" max="100" value="50" aria-label="Divider between before and after, ${t}"></div></section>`).join("");
+document.querySelectorAll(".grip").forEach(g=>g.oninput=()=>g.parentElement.style.setProperty("--x",g.value+"%"));
+$("#view").onclick=e=>{const v=e.target.dataset.v;if(!v)return;document.body.className=v;document.querySelectorAll("#view button").forEach(b=>b.setAttribute("aria-pressed",b===e.target));};
+let run=!matchMedia("(prefers-reduced-motion: reduce)").matches;
+const lab=()=>$("#pause").textContent=run?"Pause":"Play";lab();$("#pause").onclick=()=>{run=!run;lab();};
+const gunzip=async b=>new Uint8Array(await new Response(new Blob([Uint8Array.from(atob(b),c=>c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+const small=document.createElement("canvas");small.width=small.height=240;
+const sc=small.getContext("2d"),img=sc.createImageData(240,240),px=new Uint32Array(img.data.buffer);
+const rgb=new Uint32Array(65536);for(let v=0;v<65536;v++){const r=v>>11,g=v>>5&63,b=v&31;rgb[v]=0xff000000|(b<<3|b>>2)<<16|(g<<2|g>>4)<<8|(r<<3|r>>2);}
+const draw=(g,on,c)=>{const e=g.e;e.gfx2(on);for(let s=0;s<15;s++){e.render(s);const a=new Uint16Array(e.memory.buffer,e.strip_ptr(),3840);for(let i=0;i<3840;i++)px[s*3840+i]=rgb[a[i]];}sc.putImageData(img,0,0);const x=c.getContext("2d");x.imageSmoothingEnabled=false;x.drawImage(small,0,0,960,960);};
+const LOOP=150000,MIN=4000;               // the scene starts again after 2.5 minutes; a game minute passes every 4 seconds
+(async()=>{
+  const mod=await WebAssembly.compile(await gunzip(WASM)),G=[];
+  for(let n=0;n<3;n++){const e=(await WebAssembly.instantiate(mod,{})).exports,g={e,state:await gunzip(STATES[n]),cv:document.querySelectorAll(`#p${n} canvas`),t:0,seen:true};
+    g.reset=()=>{new Uint8Array(e.memory.buffer).set(g.state);g.t=0;};g.reset();draw(g,0,g.cv[0]);draw(g,1,g.cv[1]);G.push(g);
+    new IntersectionObserver(x=>g.seen=x[0].isIntersecting).observe($("#p"+n));}
+  let last=performance.now();
+  const step=now=>{requestAnimationFrame(step);const dt=Math.min(100,now-last);if(dt<30)return;last=now;if(!run)return;
+    for(const g of G)if(g.seen){const m=Math.floor(g.t/MIN);g.t+=dt;if(g.t>LOOP)g.reset();else if(Math.floor(g.t/MIN)>m)g.e.minute();g.e.tick(Math.round(dt));g.e.hold_cam();draw(g,0,g.cv[0]);draw(g,1,g.cv[1]);}};
+  requestAnimationFrame(step);
+})().catch(e=>{const m=$("#err");m.hidden=false;m.textContent="The live scenes could not start in this browser ("+e.message+"). A current Chrome, Edge, Safari or Firefox should run them.";});
+}
+</script></body></html>

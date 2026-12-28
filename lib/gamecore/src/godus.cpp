@@ -5,6 +5,9 @@
 #include "village.h"
 #include "village_art_ids.h"
 #include "monument_art_ids.h"
+#ifdef GC_GFX2
+#include "gfx2.h"          // graphics proof of concept (poc/gfx2); never defined in the firmware build
+#endif
 
 GqState G;
 uint8_t g_wframe;
@@ -346,6 +349,9 @@ static void phase_tick(uint32_t dt) {
 }
 
 void world_tick(uint32_t dt) {
+#ifdef GC_GFX2
+  gfx2_tick(dt);
+#endif
   s_play_ms += dt;
   if (s_play_ms >= 60000) { s_play_ms -= 60000; G.s.play_min++; }
   phase_tick(dt);
@@ -600,6 +606,17 @@ static void draw_top(uint16_t* out, int y0) {
   int gap = cx0 - len * 12 - 17 - left_end - 2;        // room between the pair and the icon (2 px stay free)
   gap = gap > 24 ? 24 : (gap < 0 ? 0 : gap);
   int tx = cx0 - gap - len * 12;
+#ifdef GC_GFX2
+  if (g_gfx2) {
+    static const uint8_t ORDER[4] = {0, 3, 1, 2};
+    G2Top g;
+    for (int k = 0; k < 2; k++) { g.icon[k] = ORDER[(s_hud_alt & 1) * 2 + k]; put_num(g.num[k], village_stat(HUD_STAT[g.icon[k]])); }
+    str_copy(g.temp, tb, 8); str_copy(g.clock, t, 6);
+    g.tx = tx; g.cx = cx0; g.wx = world_weather(); g.night = (G.live_flags & GC_WXF_NIGHT) || is_night() || want_bed();
+    gfx2_top(out, &g);
+    return;
+  }
+#endif
   draw_text(out, y0, tx, 1, tb, ink, 2, 0);
   weather_icon(out, y0, tx - 17, 2, world_weather(), ((G.live_flags & GC_WXF_NIGHT) || is_night() || want_bed()) ? 1 : 0);
   draw_text(out, y0, cx0, 1, t, ink, 2, 0);
@@ -626,6 +643,9 @@ static void draw_band(uint16_t* out, int y0) {
   } else {
     str_copy(buf, g_status[s_band_cur], 32);
   }
+#ifdef GC_GFX2
+  if (g_gfx2) { gfx2_band(out, buf); return; }
+#endif
   int len = str_len(buf);
   int scale = len > 19 ? 1 : 2;
   int x = (GC_W - len * 6 * scale) / 2;
@@ -687,6 +707,14 @@ void world_render(int s, uint16_t* out) {
   if (s == 0) { draw_top(out, y0); return; }
   if (s == BAND_STRIP) { draw_band(out, y0); return; }
   int wx0 = s_cam_x, wy0 = s_cam_y + y0 - GC_STRIP_H;
+#ifdef GC_GFX2
+  if (g_gfx2) {
+    int pray = idle_standing() && s_spot_k <= 2, cast = s_sh.act == GQ_ACT_CAST;
+    G2Shaman g = {s_sh.x, s_sh.y, s_sh.dir, s_moving, s_sh.act == GQ_ACT_SLEEP, cast || (pray && s_idle_ph), pray, cast ? s_cast : -1, s_wtx, s_wty, robe_now()};
+    gfx2_map(out, wx0, wy0, s, &g);
+    return;
+  }
+#endif
   quarts_render(out, wx0, wy0, g_wframe);
   weather_ground(out, wx0, wy0);
   draw_objects(out, wx0, wy0);

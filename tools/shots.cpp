@@ -31,6 +31,10 @@ static void rgb(uint16_t c, unsigned char* o) {
   o[0] = (unsigned char)((r << 3) | (r >> 2)); o[1] = (unsigned char)((g << 2) | (g >> 4)); o[2] = (unsigned char)((b << 3) | (b >> 2));
 }
 
+#ifdef GC_GFX2
+extern int g_gfx2;       // poc/gfx2: SHOTS_GFX2=1 takes the picture with the proof-of-concept renderer
+#endif
+
 static int vq(int n) { return (int)gc_query(GQ_Q_VILLAGE + n); }
 
 struct Tok { int food = -1, wood = -1, faith = -1; char lab[28] = {0}; int w = -1, t = 9999, lead = 240, pop = 0, mon = -1, phase = -1, settle = 0; bool extinct = false; bool flash = false, sick = false, wood0 = false, shadow = false; char focus = 0; };
@@ -250,6 +254,10 @@ int main(int argc, char** argv) {
     }
   }
   for (int i = 0; i < ticks * 4; i++) gc_tick(250);
+#ifdef GC_GFX2
+  g_gfx2 = std::getenv("SHOTS_GFX2") != nullptr;
+  for (int i = 0; i < 60; i++) if (g_gfx2) gc_tick(16);
+#endif
   static uint16_t strip[GC_STRIP_PIXELS];
   int W = map ? 512 : 240, H = map ? 512 : 240;
   std::vector<unsigned char> img((size_t)W * H * 3, 0);

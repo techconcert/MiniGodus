@@ -1059,3 +1059,7 @@ void village_end_world(int phase) {
 }
 
 #include "savepack.inc.h"
+
+#ifdef GC_GFX2
+#include "gfx2.inc.h"     // graphics proof of concept (poc/gfx2); never defined in the firmware build
+#endif
