@@ -47,7 +47,7 @@ struct G2Draw {
   int x, w, r;                                 // screen column of the sprite's left edge, its width, the sprite row
   int flip, glass, thin;                       // thin >= 0: smoke (age t: half see-through, thinned by dithering)
 };
-static inline GC_INLINE void g2_span(const G2Draw& d, int c, int n, int v) {          // n pixels of value v from sprite column c
+static GC_NOINLINE void g2_span(const G2Draw& d, int c, int n, int v) {          // n pixels of value v from sprite column c
   int a = d.x + (d.flip ? d.w - c - n : c), e = a + n;
   if (a < 0) a = 0;
   if (e > GC_W) e = GC_W;
@@ -90,6 +90,25 @@ GC_HOT static void g2_blit(int wx, int wy, int id, int flip, const uint16_t* pal
     d.r = r;
     d.x = x + (sway && r < s.h / 2 ? sway : 0);
     int c = 0;
+    if (thin < 0 && !flip && d.x >= 0 && d.x + w <= GC_W) {      // wholly on the screen and not mirrored: plain colours go straight in
+      uint16_t* q = d.dst + d.x;
+      while (p < end) {
+        int t = GC_RD8(p++), v = t >> 4, n = t & 15;
+        if (!t) { t = GC_RD8(p++); v = t >> 4; n = (t & 15) + 5; }
+        else if (!v) { c += n; continue; }
+        else if (v == 15) n++;
+        else {                                      // a pair
+          if (v < 14) q[c] = GC_RD16(&d.pal[v]); else g2_span(d, c, 1, v);
+          if (n) { if (n < 14) q[c + 1] = GC_RD16(&d.pal[n]); else g2_span(d, c + 1, 1, n); }
+          c += 2;
+          continue;
+        }
+        if (v < 14) { uint16_t col = GC_RD16(&d.pal[v]); for (uint16_t* o = q + c, *stop = o + n; o < stop; o++) *o = col; }
+        else g2_span(d, c, n, v);
+        c += n;
+      }
+      continue;
+    }
     while (p < end) {
       int t = GC_RD8(p++), v = t >> 4, n = t & 15;
       if (!t) { t = GC_RD8(p++); v = t >> 4; n = (t & 15) + 5; }
@@ -227,10 +246,11 @@ GC_HOT static void g2_row(const G2Span& sp, int k, int wx0, int wy) {      // co
       }
       continue;
     }
+    int flat = !rise && !(a0 & 15) && a0 >= 3 * 16;      // the noise never leaves this layer
     for (; i < e; i++) {
       int X = wx0 + i - 4, sx = G2_EASE[(X - 8) & 15];
       int n = g2_nib(noise, X) - 8, f = base - 128 + rise * sx + n * 8;
-      int L = (f + 128) >> 8;
+      int L = flat ? a0 >> 4 : (f + 128) >> 8;
       g2_lv[k][i] = (uint8_t)L;
       if (L <= 1) { int w = (384 - f) >> 1; g2_fr[k][i] = (uint8_t)(w > 255 ? 255 : w); }
       else {
@@ -982,10 +1002,10 @@ void gfx2_map(uint16_t* out, int wx0, int wy0, int s, const G2Shaman* sh) {
   for (int row = (wy0 >> 4) - 1; row <= (wy0 >> 4) + 5; row++) {
     if (row < 0 || row >= WM) continue;
     for (int b = 0; b < MAXB; b++) {
-      if (!bused(b)) continue;
+      if (!bused(b) || row < B[b].y || row >= B[b].y + 8) continue;      // no footprint is that high
       int w, h, tp = btype(b);
       bdims(b, &w, &h);
-      if (row < B[b].y || row >= B[b].y + h) continue;
+      if (row >= B[b].y + h) continue;
       if ((tp == B_FIELD || tp == B_ORCHARD) && !bsite(b)) g2_crops(b, w, row);
       else if (tp == B_PEN && !bsite(b)) g2_pen_back(b, w, h, row);
       else if (row == B[b].y + h - 1) g2_building(b);

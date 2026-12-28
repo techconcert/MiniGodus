@@ -1,6 +1,11 @@
 // World generator, ramps and path finding (release r2). The land is drawn by gfx2.inc.h.
 // Rules for the core: no heap, no libc, no floating point.
 #include "world.h"
+// The rules of the game run a few times a second: these passes would only make them bigger. (The drawing code sets its own.)
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize("no-move-loop-invariants", "no-tree-loop-optimize", "no-caller-saves", "no-tree-pre", "no-tree-dominator-opts")
+#endif
 
 uint8_t   g_map[WM * WM];
 WorldInfo g_world;
@@ -495,3 +500,6 @@ uint32_t world_map_hash(void) {
   for (int i = 0; i < WM * WM; i++) h = (h ^ g_map[i]) * 16777619u;
   return h;
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif

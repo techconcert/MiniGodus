@@ -5,6 +5,11 @@
 // villagers along a distance field; everybody going to the same place shares one field, and one field is computed per
 // step round, in the shared scratch buffer g_dist.
 #include "village.h"
+// The rules of the game run a few times a second: these passes would only make them bigger. (The drawing code sets its own.)
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize("no-move-loop-invariants", "no-tree-loop-optimize", "no-caller-saves", "no-tree-pre", "no-tree-dominator-opts")
+#endif
 
 // Vil.fl: bits 0-1 age class, 2 female, 3 used, 4 weak, 5 and Vil.ra bit 7: a mother's birth cooldown in days (0..3); bits 6-7 facing
 enum { F_AGE = 3, F_FEM = 4, F_USED = 8, F_WEAK = 16 };
@@ -927,4 +932,7 @@ void village_end_world(int phase) {
 
 #include "savepack.inc.h"
 
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif
 #include "gfx2.inc.h"     // the renderer: it reads the state above
