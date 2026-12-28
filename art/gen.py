@@ -3,6 +3,8 @@ import math
 import os
 import random
 import art_sprites as A
+import storybook as B
+import site_art
 from art_base import GLASS, SHADOW, WOOD, THATCH, SNOW, STONE, SKIN, Cv, hx, GOLD, RED, BLUE, CREAM
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -218,7 +220,7 @@ def quant(c, maxc=13):
 
 
 def add(name, c, idx=None, group="sprites"):
-    """Quantises, trims and packs a canvas. idx: the pixels already are palette numbers (people)."""
+    """Quantises, trims and packs a canvas. idx: the pixels already are palette numbers (1: people, else the palette)."""
     ys = [y for y in range(c.h) if any(c.p[y])]
     xs = [x for x in range(c.w) if any(c.p[y][x] for y in range(c.h))]
     x0, x1, y0, y1 = min(xs), max(xs) + 1, min(ys), max(ys) + 1
@@ -231,35 +233,56 @@ def add(name, c, idx=None, group="sprites"):
         else:
             po = len(pals); pals.append(p16)
     else:
-        m, po = {k: k for k in range(16)}, 255
+        m, po = {k: k for k in range(16)}, 255 if idx == 1 else idx
         m[None] = 0
     w = (x1 - x0 + 1) // 2
-    off = len(data)
+    new = []
     for y in range(y0, y1):
         row = [m[c.p[y][x]] if x < c.w else 0 for x in range(x0, x0 + w * 2)]
-        data.extend((a << 4) | b for a, b in zip(row[::2], row[1::2]))
+        new.extend((a << 4) | b for a, b in zip(row[::2], row[1::2]))
+    off = bytes(data).find(bytes(new))                # the same shape in other colours is stored once
+    if off < 0:
+        off = len(data); data.extend(new)
     recs.append((w, y1 - y0, c.ox + x0, c.oy + y0, po, off))
     names.append(name)
 
 
-def with_snow(fn, *a, depth=.62):
-    c = fn(*a)
-    depth = {A.well: .22, A.tent: .42, A.fish_hut: .5}.get(fn, depth)
-    c.snow({"roof"}, depth, 2)
-    return c
+SNOWCAP = [r565(q) for q in hx("7f92c4 a9bbdd cbd9ef e6eef9 ffffff")]
 
 
-BUILD = [("TENT", A.tent, (0,)), ("TENT2", A.tent, (1,)), ("HUT", A.hut, ()), ("COTW", A.cottage_w, ()), ("COTT", A.cottage_t, ()), ("MANOR", A.manor, ()), ("INF", A.infirmary, (0,)), ("INFW", A.infirmary, (1,)),
-         ("LUMBER", A.lumber, ()), ("GRANARY", A.granary, ()), ("SHRINE", A.shrine, ()), ("WELL", A.well, ()), ("FISHHUT", A.fish_hut, ())]
-for n, f, a in BUILD:
-    add(n, f(*a))
-for n, f, a in BUILD:
-    add(n + "_S", with_snow(f, *a), group="snow")
+def part(c, roof):
+    """A copy of the canvas with only the roof, or only the rest."""
+    d = Cv(c.w, c.h)
+    for y in range(c.h):
+        for x in range(c.w):
+            if isinstance(c.p[y][x], tuple) and (c.tag[y][x] == "roof") == roof:
+                d.p[y][x] = c.p[y][x]
+    return d
+
+
+def add_snowy(name, c, nroof=5):
+    """A building: the roof has its own 5 colours, so that the palette after its palette turns the roof white. No second sprite for the snow."""
+    pr, mr = quant(part(c, True), nroof); pw, mw = quant(part(c, False), 13 - len(pr))
+    for y in range(c.h):
+        for x in range(c.w):
+            q = c.p[y][x]
+            c.p[y][x] = 0 if q is None else 14 if q == GLASS else 15 if q == SHADOW else mr[q] if c.tag[y][x] == "roof" else mw[q] + len(pr)
+    po = len(pals)
+    rest = [r565(q) for q in pw] + [0] * (15 - len(pr) - len(pw))
+    pals.append([0] + [r565(q) for q in pr] + rest)
+    pals.append([0] + [SNOWCAP[round(k * 4 / max(1, len(pr) - 1))] for k in range(len(pr))] + rest)
+    add(name, c, idx=po)
+
+
+for k in range(2):
+    c = A.tent(k); add_snowy(f"TENT{k + 1}" if k else "TENT", c)
+for n, (f, w, h) in B.MODELS.items():
+    add_snowy(n, B.paint(f, w, h), 3 if n == "MON4" else 5)
+add("MONSITE", A.mon_site()); add("MONBASE", site_art.monbase()); add("SCAFF", site_art.scaffold())
 for k in range(2):
     add(f"PIER{k}", A.pier(k))
 for k in range(3):
     add(f"SITE{k}", A.site(k))
-add("TEMPLE", A.temple()); add("MONSITE", A.mon_site())
 for k in range(3):
     add(f"TREE{k}", A.tree(k))
 SAV = hx("3a3426 5e5230 86743a ad9848 d0ba5e ecdc8c")
@@ -289,7 +312,7 @@ add("FENCEH", A.fence(0)); add("FENCEV", A.fence(1))
 for k in range(3):
     for f in range(2):
         add(f"ANIMAL{k}{f}", A.animal(k, f))
-add("STAIRS_S", A.stairs("s")); add("STAIRS_N", A.stairs("n")); add("STAIRS_E", A.stairs("e"))
+add("STAIRS_S", B.paint(B.stairs, 16, 16, "s")); add("STAIRS_N", A.stairs("n")); add("STAIRS_E", B.paint(B.stairs, 16, 16, "e"))
 add("STAFF", A.staff())
 for k in range(3):
     add(f"SMOKE{k}", A.smoke(k))
@@ -320,7 +343,7 @@ c = Cv(9, 15); c.rect(4, 3, 1, 12, WOOD[4]); c.rect(5, 3, 1, 12, WOOD[2]); c.lin
 c = Cv(13, 15); c.line(0, 13, 10, 0, WOOD[4]); c.line(1, 13, 11, 0, WOOD[2]); c.line(11, 1, 11, 11, SNOW[3]); c.rect(10, 11, 2, 2, RED[2]); TOOLS.append(c)          # rod
 c = Cv(9, 13); c.line(2, 12, 5, 1, WOOD[4]); c.line(3, 12, 6, 1, WOOD[2]); c.poly([(5, 0), (9, 0), (9, 6), (5, 4)], STONE[4]); c.rect(8, 0, 1, 6, STONE[5]); TOOLS.append(c)       # axe
 c = Cv(9, 12); c.line(3, 11, 4, 3, WOOD[4]); c.line(4, 11, 5, 3, WOOD[2]); c.rect(1, 0, 8, 4, STONE[3]); c.rect(1, 0, 8, 1, STONE[5]); TOOLS.append(c)           # hammer
-c = Cv(9, 9); c.rect(0, 2, 8, 6, CREAM[4]); c.rect(3, 3, 2, 4, RED[2]); c.rect(2, 4, 4, 2, RED[2]); c.rect(2, 0, 4, 1, WOOD[3]); c.rect(0, 7, 8, 1, CREAM[2]); TOOLS.append(c)   # medicine
+c = Cv(9, 9); c.rect(0, 2, 8, 6, CREAM[4]); c.rect(3, 3, 2, 4, (34, 150, 124)); c.rect(2, 4, 4, 2, (34, 150, 124)); c.rect(2, 0, 4, 1, WOOD[3]); c.rect(0, 7, 8, 1, CREAM[2]); TOOLS.append(c)   # medicine
 c = Cv(9, 10); c.rect(1, 3, 7, 6, lambda x, y: A.ramp(WOOD, 4.6 - (x - 1) * .5)); c.rect(1, 3, 7, 1, BLUE[4]); c.rect(1, 6, 7, 1, STONE[2]); c.line(1, 2, 4, 0, STONE[3]); c.line(7, 2, 4, 0, STONE[3]); TOOLS.append(c)   # bucket
 for k, c in enumerate(TOOLS):
     c.outline(.5); add(f"TOOL{k}", c)
@@ -371,6 +394,8 @@ for tag, px, weight in (("BIG", 19, "Bold"), ("MID", 15, "Bold")):
     table(f"G2_F{tag}", "uint8_t", bits, "letters"); table(f"G2_F{tag}_M", "uint8_t", meta, "letters")
 out.append(f'static const char G2_FCHARS[] = "{CHARS}";')
 
+out.append("// where the smoke leaves the chimney, from the top left of the footprint: hut, wide cottage, tall cottage, manor")
+out.append("static const int8_t G2_CHIMNEY[4][2] = {{23, -15}, {37, -25}, {8, -24}, {21, -29}};")
 table("G2_DATA", "uint8_t", data, "sprites")
 table("G2_PAL", "uint16_t", [v for p in pals for v in p], "sprites")
 out.append("struct G2Spr { uint8_t w, h; int8_t ox, oy; uint16_t pal, off_hi; };      // w in bytes (2 pixels); off = off_hi * 1")

@@ -1,31 +1,32 @@
-"""Contact sheet of the sprites, for looking at them while painting."""
+"""Draws every sprite of gfx2_art.h, as the clock has it, on one picture.   python3 art/sheet.py out.png [snow]"""
+import os
+import re
 import sys
 from PIL import Image
-import art_sprites as A
-from art_base import GLASS, SHADOW
 
-
-def img(c, bg=(98, 158, 74)):
-    im = Image.new("RGB", (c.w, c.h), bg)
-    for y in range(c.h):
-        for x in range(c.w):
-            q = c.p[y][x]
-            if q:
-                im.putpixel((x, y), (52, 74, 110) if q == GLASS else (tuple(int(v * .62) for v in bg) if q == SHADOW else q))
-    return im
-
-
-L = [A.manor(), A.cottage_w(), A.cottage_t(), A.temple(), A.hut(), A.granary(), A.lumber(), A.shrine(), A.infirmary(), A.infirmary(1), A.tent(), A.tent(1), A.well(), A.fish_hut(), A.pier(0), A.pier(1),
-     A.site(0), A.site(1), A.site(2)] + [A.tree(k) for k in range(3)] + [A.pine(k, k == 2) for k in range(3)] + [A.palm(k) for k in range(3)] + \
-    [A.fruit_tree(k) for k in range(3)] + [A.bush(A.LEAF, A.RED[2]), A.boulder(0, 0), A.boulder(1, 0), A.boulder(0, 1), A.fish(0), A.wheat(0), A.wheat(1), A.wheat(2), A.fence(0), A.fence(1)] + \
-    [A.animal(k, f) for k in range(3) for f in range(2)] + [A.stairs(k) for k in "sne"] + [A.staff()] + [A.icon(k) for k in range(4)] + [A.wx(k) for k in (0, 1, 2, 3, 5, 7)]
-out = Image.new("RGB", (360, 330), (98, 158, 74))
-x = y = rowh = 0
-for c in L:
-    if x + c.w > 360:
-        x, y, rowh = 0, y + rowh + 2, 0
-    out.paste(img(c), (x, y))
-    x += c.w + 2
-    rowh = max(rowh, c.h)
-out = out.crop((0, 0, 360, y + rowh))
-out.resize((out.width * 4, out.height * 4), 0).save(sys.argv[1])
+HERE = os.path.dirname(os.path.abspath(__file__))
+s = open(os.path.join(HERE, "..", "lib", "gamecore", "src", "gfx2_art.h")).read()
+arr = lambda n: [int(v) for v in re.search(n + r"\[\d+\] GC_ROM_ATTR = \{([^}]*)\}", s)[1].split(",")]
+data, pal = arr("G2_DATA"), arr("G2_PAL")
+names = re.search(r"enum \{ (G2_TENT.*?), G2_SPR_COUNT", s)[1].split(", ")
+recs = [tuple(map(int, r)) for r in re.findall(r"\{(\d+),(\d+),(-?\d+),(-?\d+),(\d+),(\d+)\}", s)]
+snow = len(sys.argv) > 2
+BG = (98, 158, 74)
+im = Image.new("RGB", (400, 420), BG)
+x = y = rh = 0
+for i, (w, h, ox, oy, p, off) in enumerate(recs):
+    if x + w * 2 > im.width:
+        x, y, rh = 0, y + rh + 2, 0
+    q = (p + (snow and i < names.index("G2_MONSITE"))) * 16 if p != 255 else None
+    for r in range(h):
+        for c in range(w * 2):
+            v = data[off + r * w + c // 2]
+            v = v & 15 if c & 1 else v >> 4
+            if v:
+                k = pal[q + v] if q is not None else v * 0x1082
+                col = (60, 100, 46) if v == 15 and q is not None else (80, 120, 160) if v == 14 and q is not None else ((k >> 11) << 3, (k >> 5 & 63) << 2, (k & 31) << 3)
+                im.putpixel((x + c, y + r), col)
+    x += w * 2 + 2
+    rh = max(rh, h)
+im = im.crop((0, 0, 400, y + rh))
+im.resize((im.width * 3, im.height * 3), 0).save(sys.argv[1])

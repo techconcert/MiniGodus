@@ -31,3 +31,16 @@ camera stands still. Water moves about 3 times a second, villagers and shaman ma
 ## Stairs and "bridges"
 The east-west stairs of r8 are striped planks: on flat ground, and next to each other, they read as bridges. r9 draws them on the cliff edge as steps that go
 down, and at most one flight per pair of tiles.
+
+## Work split
+`art/` and the generated `gfx2_art.h` belong to the art side (`python3 art/gen.py`, `python3 art/sheet.py out.png`). Everything else is the developer's.
+
+## How to make the terrain cheap (starting points)
+- The height field moves by at most `n * 8` = 64 of 256, so a 16x16 cell whose four corner tiles have the same layer, and no snow or yard flag, is one flat
+  layer. It needs no per-pixel surface: fetch a texture row and look up 8 ready colours in RAM. Only the shadow under a cliff (at most 14 rows down from an edge)
+  and the 4 columns right of higher ground can reach into it.
+- Resolve the climate ramps into a RAM table once per world (12 x 8 colours, and their dark versions), also the two water ramps.
+- Read textures 32 bits at a time from aligned flash words (`pgm_read_dword`), not byte by byte. Same for sprites.
+- Skip sprites by strip and column before any other work; hoist constants; keep the hot loops `-O2` with a function attribute if it pays.
+- Night: a 32-entry table per colour channel and light level, light sources collected once per strip, the unlit parts in a loop of their own.
+- Water: open water changes slowly; one caustic layer from a table and a step of about 3 per second is enough.

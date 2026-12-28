@@ -1,4 +1,4 @@
-"""A very small 3D-to-pixel-art renderer for the style sheets.
+"""A very small 3D-to-pixel-art renderer for the buildings of the game.
 
 Buildings are modelled in pixels (x right, y towards us, z up) and seen like the game map: straight from the south and from above, so
 screen y = y - z and everything lands on whole pixels. Each pixel gets a step of its material's colour ramp from the light, a cast shadow
@@ -9,7 +9,7 @@ import os
 import sys
 import numpy as np
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "gfx2"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from art_base import hx, mul, GLASS, SHADOW  # noqa: E402
 
 L = np.array([-.52, .42, .74]); L = L / np.linalg.norm(L)
@@ -259,6 +259,7 @@ def render(model, w, h, ox, oy, outline=.42, crease=1.0, edge=1.0, contrast=1.0,
         for y, x, f in zip(gy, gx, s):
             if not f:
                 out[y][x] = SHADOW
+    render.roof = [[bool(on[y, x]) and T[idx[y, x]][3] in getattr(model, "roof", ()) for x in range(w)] for y in range(h)]      # what snow can lie on
     if outline:
         o2 = [r[:] for r in out]
         for y in range(h):
