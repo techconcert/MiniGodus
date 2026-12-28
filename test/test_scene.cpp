@@ -145,7 +145,7 @@ static void test_bar_fit() {
   bar_case(150, 50, 50, 10, 210, 16, &g1);              // a normal town, 21
   bar_case(999, 999, 999, 46, 210, 12, &g2);            // 999 / 48 / 21
   bar_case(9999, 999, 999, 46, 350, 12, &g3);           // 9999 / 48 / 35 (the unit is left out: positive temperatures up to 99 keep the gap)
-  bar_case(9999, 999, 999, 46, -100, 8, &g4);           // the worst case: 9999 faith, 48 villagers, -10
+  bar_case(9999, 999, 999, 46, -100, 12, &g4);           // the worst case: 9999 faith, 48 villagers, -10
   std::printf("top bar gap: normal %d px, 999/48/21 %d px, 9999/48/35 %d px, 9999/48/-10 %d px\n", g1, g2, g3, g4);
 }
 

@@ -34,7 +34,7 @@ GeekQuestAI that fetch that game's newest build and install it through the same 
 
 The top bar shows two resources on the left (faith and population, then food and wood, alternating every 3.5 seconds), the weather icon and the
 temperature (no unit; the settings page says Celsius or Fahrenheit), and the clock at the right edge, in bold white letters on black.
-The space in front of the clock shrinks when the numbers are long. The bottom band rotates through the status lines, the day and the world's name, and always says what the shaman is doing.
+When all numbers are long they take smaller letters, so that the clock keeps its space. The bottom band rotates through the status lines, the day and the world's name, and always says what the shaman is doing.
 
 | Faith and population | Food and wood |
 |---|---|

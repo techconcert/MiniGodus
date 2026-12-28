@@ -1095,17 +1095,21 @@ void gfx2_monument(uint16_t* out, int y0, int x, int bottom, int stage, int type
 void gfx2_top(uint16_t* out, const G2Top* t) {
   for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = 0;
   g2_out = out; g2_wx0 = 0; g2_wy0 = 0;
-  int x = 1;
+  // in the rare case that everything is long (9999, 48, -10) the resources and the temperature take the smaller letters: the clock needs its space
+  int all = 0, x = 1;
+  for (int k = 0; k < 2; k++) all += g2_text(0, 0, t->num[k], 0, 0);
+  all += g2_text(0, 0, t->temp, 0, 0) + g2_text(0, 0, t->clock, 0, 0);
+  int small = all > GC_W - 1 - 3 * 17 - 2 * 6 - 2 - 8;       // icons, spaces, margins, and 8 px to share out
   for (int k = 0; k < 2; k++) {
     g2_spr(x, 0, G2_ICON0 + t->icon[k]);
-    x = g2_text(out, x + 17, t->num[k], 0, 0xFFFF) + 6;
+    x = g2_text(out, x + 17, t->num[k], small, 0xFFFF) + 6;
   }
   static const uint8_t W[7] = {0, 1, 2, 3, 1, 4, 1};
   int id = (t->wx == GQ_W_CLEAR && t->night) ? 5 : (t->wx >= 0 && t->wx < 7 ? W[t->wx] : 1);
-  int cx = GC_W - 2 - g2_text(0, 0, t->clock, 0, 0), w = 17 + g2_text(0, 0, t->temp, 0, 0);
+  int cx = GC_W - 2 - g2_text(0, 0, t->clock, 0, 0), w = 17 + g2_text(0, 0, t->temp, small, 0);
   int gap = cx - x - w, tx = cx - w - (gap > 24 ? 14 : gap / 2);
   g2_spr(tx, 0, G2_WX0 + id);
-  g2_text(out, tx + 17, t->temp, 0, 0xFFFF);
+  g2_text(out, tx + 17, t->temp, small, 0xFFFF);
   g2_text(out, cx, t->clock, 0, 0xFFFF);
 }
 
