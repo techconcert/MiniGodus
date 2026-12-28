@@ -393,9 +393,16 @@ void weather_sky(uint16_t* out, int wx0, int wy0, int s) {
   (void)wx0; (void)wy0;
   if (w == GQ_W_FOG) {
     const uint16_t fog = s_dim ? 0x31A8 : 0xCE79;
-    for (int i = 0; i < GC_STRIP_PIXELS; i++) {
-      uint16_t a = blend50(out[i], fog), b = blend50(a, fog);      // a 50% haze, b 75%
-      out[i] = s <= 3 ? b : (s <= 6 ? blend50(a, b) : (s <= 9 ? a : blend50(a, out[i])));      // thicker in the distance (the top of the screen)
+    static const uint8_t DITHER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+    for (int r = 0; r < GC_STRIP_H; r++) {      // thicker in the distance (the top of the screen): 75, 62, 50 and 25 %, dithered into each other
+      int q = (y0 - GC_STRIP_H + r - 24) * 16 / 52;
+      q = q < 0 ? 0 : (q > 48 ? 48 : q);
+      uint16_t* p = out + r * GC_W;
+      for (int i = 0; i < GC_W; i++) {
+        uint16_t c = p[i], a = blend50(c, fog), b = blend50(a, fog);
+        int level = (q + DITHER[(r & 3) * 4 + (i & 3)]) >> 4;
+        p[i] = level == 0 ? b : (level == 1 ? blend50(a, b) : (level == 2 ? a : blend50(a, c)));
+      }
     }
   }
   int fs = 1 + s_bolt_end / GC_STRIP_H;

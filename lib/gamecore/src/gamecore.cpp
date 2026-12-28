@@ -101,7 +101,6 @@ void build_palettes(void) {
 
 static inline uint32_t deepen(uint32_t c) { return (uint32_t)((s_cr[c >> 11] << 11) | (s_cg[(c >> 5) & 63] << 5) | s_cb[c & 31]); }
 
-__attribute__((optimize("O2")))
 void gc_apply_depth(uint16_t* out) {
   if (!g_depth) return;
   for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = (uint16_t)deepen(out[i]);
