@@ -14,9 +14,8 @@ static void draw_marked(void) {
     if (mask & (1u << s)) { gqt::render_strip_guarded(s); std::memcpy(s_screen[s], gqt::strip, GC_STRIP_PIXELS * 2); }
 }
 // Number of map strips (1..13) of the persistent picture that differ from a redraw. The redraw is done twice, in screen order (the terrain
-// carries its rows from strip to strip) and from the bottom up (every strip computed on its own): the two can differ by a few pixels of cliff
-// shadow at the top of a strip, so a pixel is stale only if it matches neither.
-static long s_excused;
+// carries its rows from strip to strip) and from the bottom up (every strip computed on its own): both must give the same pixels.
+static long s_order;
 static int stale_strips(void) {
   static uint16_t seq[GC_ROWS][GC_STRIP_PIXELS], alone[GC_ROWS][GC_STRIP_PIXELS];
   for (int s = 1; s <= 13; s++) { gqt::render_strip_guarded(s); std::memcpy(seq[s], gqt::strip, GC_STRIP_PIXELS * 2); }
@@ -25,8 +24,8 @@ static int stale_strips(void) {
   for (int s = 1; s <= 13; s++) {
     int n = 0, first = -1;
     for (int i = 0; i < GC_STRIP_PIXELS; i++) {
-      if (seq[s][i] != alone[s][i]) s_excused++;
-      if (s_screen[s][i] != seq[s][i] && s_screen[s][i] != alone[s][i]) { n++; if (first < 0) first = i; }
+      if (seq[s][i] != alone[s][i]) s_order++;
+      if (s_screen[s][i] != seq[s][i]) { n++; if (first < 0) first = i; }
     }
     if (n) { bad++; if (std::getenv("DIRTY_VERBOSE")) std::printf("  strip %d: %d pixels differ, first at %d,%d\n", s, n, first % GC_W, first / GC_W); }
   }
@@ -96,8 +95,8 @@ int main() {
   }
   std::printf("average over all cases: %ld.%02ld map strips per 33 ms tick with a still camera\n", all_marked / all_still, all_marked * 100 / all_still % 100);
   CHECK(all_marked < all_still * 8);
-  std::printf("pixels that depend on how the terrain was computed, over all compares: %ld\n", s_excused);
-  CHECK(s_excused < 2000);
+  std::printf("pixels that depend on the order the strips are drawn in, over all compares: %ld\n", s_order);
+  CHECK(s_order == 0);
   std::printf("test_dirty: all passed\n");
   return 0;
 }

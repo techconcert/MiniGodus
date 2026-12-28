@@ -23,16 +23,6 @@ enum { M_SAND, M_G3, M_G4, M_G5, M_G6, M_ROCK, M_DIRT, M_CLIFF, M_RCLIFF, M_SNOW
 static const uint8_t G2_BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 static const uint8_t G2_EASE[16] = {0, 0, 1, 2, 3, 4, 6, 7, 9, 10, 12, 13, 14, 15, 16, 16};
 
-// The inner loops are worth more code on the clock; the rest of the game is built for size.
-#if defined(__GNUC__) && !defined(__clang__)
-  #define G2_HOT __attribute__((optimize("O2"), noinline))
-  #define G2_INLINE __attribute__((always_inline))
-  #define G2_NOINLINE __attribute__((noinline))
-#else
-  #define G2_HOT
-  #define G2_INLINE
-  #define G2_NOINLINE
-#endif
 static inline int g2_t4(const uint8_t* t, int x, int y) { uint8_t v = GC_RD8(t + (y << 5) + (x >> 1)); return (x & 1) ? (v & 15) : (v >> 4); }
 static inline uint16_t g2_ramp(int m, int i) { return GC_RD16(&G2_RAMP[g_world.climate * (M_COUNT * 8) + m * 8 + (i < 0 ? 0 : (i > 7 ? 7 : i))]); }
 static inline uint16_t g2_dark(uint16_t c) { return (uint16_t)(((c >> 1) & 0x7BEF) + ((c >> 3) & 0x18E3)); }        // 62%
@@ -53,7 +43,7 @@ struct G2Draw {
   int x, w, r;                                 // screen column of the sprite's left edge, its width, the sprite row
   int flip, glass, thin;                       // thin >= 0: smoke (age t: half see-through, thinned by dithering)
 };
-static inline G2_INLINE void g2_span(const G2Draw& d, int c, int n, int v) {          // n pixels of value v from sprite column c
+static inline GC_INLINE void g2_span(const G2Draw& d, int c, int n, int v) {          // n pixels of value v from sprite column c
   int a = d.x + (d.flip ? d.w - c - n : c), e = a + n;
   if (a < 0) a = 0;
   if (e > GC_W) e = GC_W;
@@ -78,7 +68,7 @@ static inline G2_INLINE void g2_span(const G2Draw& d, int c, int n, int v) {    
   }
 }
 // Draws the rows from 'from' on of a sprite that lie in this strip.
-G2_HOT static void g2_blit(uint16_t* out, int wx0, int wy0, int wx, int wy, int id, int flip, const uint16_t* pal, int sway, int from = 0, int thin = -1) {
+GC_HOT static void g2_blit(uint16_t* out, int wx0, int wy0, int wx, int wy, int id, int flip, const uint16_t* pal, int sway, int from = 0, int thin = -1) {
   G2Spr s = g2_info(id);
   int y = wy + s.oy, w = s.w * 2, x = wx - wx0 + (flip ? 0 : s.ox);
   if (y >= wy0 + GC_STRIP_H || y + s.h <= wy0 || x >= GC_W || x + w <= 0) return;
@@ -183,7 +173,7 @@ static inline int g2_nib(const uint32_t* row, int x) { return (int)(row[(x >> 3)
 // Where the cells of a row begin and end. Column i of a row is world pixel wx0 + i - 4; cell 0 is the one of column 0.
 struct G2Span { int first, cy0; };               // first: column where cell 0 starts (-15..0); cy0: cell row of g2_cell[0]
 
-G2_HOT static void g2_row(const G2Span& sp, int k, int wx0, int wy) {      // computes row wy into ring slot k
+GC_HOT static void g2_row(const G2Span& sp, int k, int wx0, int wy) {      // computes row wy into ring slot k
   int v = wy - 8, sy = G2_EASE[v & 15];
   const uint32_t* cell = g2_cell[(v >> 4) - sp.cy0];
   uint32_t noise[8];
@@ -234,7 +224,7 @@ G2_HOT static void g2_row(const G2Span& sp, int k, int wx0, int wy) {      // co
   }
 }
 
-G2_HOT static void g2_step(int k) {                   // moves the drop counters on to the row in slot k
+GC_HOT static void g2_step(int k) {                   // moves the drop counters on to the row in slot k
   for (int i = 0; i < TW; i += 4) {
     if (g2_w(g2_lv[k] + i) == g2_w(g2_prev + i) && g2_w(g2_drop + i) == DROP_NONE * 0x01010101u) continue;      // flat, nothing above
     for (int j = i; j < i + 4; j++) {
@@ -273,7 +263,7 @@ static inline uint16_t g2_water(const G2Line& t, int X, int fr, int by) {
 static inline uint16_t g2_ram(int m, int i) { return g2_rt[m * 8 + (i < 0 ? 0 : (i > 7 ? 7 : i))]; }
 
 // Plain flat land, columns i .. e - 1: level L, fl bit 0 snow, bit 1 worn. Four pixels of a texture word at a time.
-G2_HOT static void g2_flat(uint16_t* dst, const G2Line& t, int wx0, int i, int e, int L, int fl) {
+GC_HOT static void g2_flat(uint16_t* dst, const G2Line& t, int wx0, int i, int e, int L, int fl) {
   int X = wx0 + i - 4;
   uint16_t* p = dst + i - 4;
   uint16_t* end = dst + e - 4;
@@ -310,19 +300,19 @@ G2_HOT static void g2_flat(uint16_t* dst, const G2Line& t, int wx0, int i, int e
   }
 }
 
-G2_HOT static void g2_open(uint16_t* dst, const G2Line& t, int wx0, int i, int e, int k) {      // water with no cliff over it
+GC_HOT static void g2_open(uint16_t* dst, const G2Line& t, int wx0, int i, int e, int k) {      // water with no cliff over it
   for (int X = wx0 + i - 4; i < e; i++, X++) dst[i - 4] = g2_water(t, X, g2_fr[k][i], t.by[X & 3]);
 }
 
 // Any pixel: cliffs, water, edges and shadows. k, k1, k2: the slots of this row and the two below.
-G2_HOT static void g2_full(uint16_t* dst, const G2Line& t, int wx0, int i, int e, int k, int k1, int k2) {
+GC_HOT static void g2_full(uint16_t* dst, const G2Line& t, int wx0, int i, int e, int k, int k1, int k2) {
   static const uint16_t RECIP[12] = {0, 0, 32768, 21846, 16384, 13108, 10923, 9363, 8192, 7282, 6554, 5958};
   for (; i < e; i++) {
     int c = i - 4, X = wx0 + c, L = g2_lv[k][i], fr = g2_fr[k][i], d = g2_drop[i], up = 0, face = 0, diff = 0;
     int by = t.by[X & 3];
     if (d < DROP_NONE) {
       up = g2_up[i]; diff = up - L;
-      int l = g2_drop[i - 3], r = i + 3 < TW ? g2_drop[i + 3] : DROP_NONE;
+      int l = g2_drop[i - 3], r = i + 3 < TW ? g2_drop[i + 3] : (int)DROP_NONE;
       if ((l < DROP_NONE && l + 6 > d && l < d + 6) || (r < DROP_NONE && r + 6 > d && r < d + 6))
         face = up == 2 ? 2 : (up == 3 && L == 2 ? 5 : (up == 7 ? 11 : (diff > 1 ? 10 : 8)));
       if (d < face && up >= 3) {                 // the cliff, hung with grass or snow at its lip
@@ -390,7 +380,7 @@ static inline int g2_kind(int i, const uint8_t* l0, const uint8_t* l1, const uin
   return L | (int)((f4 & 3) << 3);
 }
 // Draws one row: runs of equal fours go to the loop made for them.
-G2_HOT static void g2_shade(uint16_t* dst, const G2Line& t, int wx0, int k, int k1, int k2) {
+GC_HOT static void g2_shade(uint16_t* dst, const G2Line& t, int wx0, int k, int k1, int k2) {
   const uint8_t* l0 = g2_lv[k], *l1 = g2_lv[k1], *l2 = g2_lv[k2], *fr = g2_fr[k];
   int a = 4, kind = g2_kind(4, l0, l1, l2, fr);
   for (int i = 8; i <= TW; i += 4) {
@@ -645,7 +635,7 @@ static void g2_shaman(uint16_t* out, int wx0, int wy0, const G2Shaman* s) {
 struct G2Lamp { int16_t x, y; uint8_t R, power; uint32_t inv; };       // inv: 255 / R^2 as a 8.24 fraction, so no division per pixel
 enum { LAMPS = 48 };
 struct G2Lamps { G2Lamp l[LAMPS]; int n, y0; };
-static G2_NOINLINE void g2_lamp(G2Lamps& a, int x, int y, int R, int power) {
+static GC_NOINLINE void g2_lamp(G2Lamps& a, int x, int y, int R, int power) {
   int reach = R * 4 / 5 + 1;
   if (a.n >= LAMPS || y + reach < a.y0 || y - reach >= a.y0 + GC_STRIP_H) return;
   G2Lamp& o = a.l[a.n++];
@@ -658,7 +648,7 @@ static inline uint16_t g2_moon(uint32_t q, uint32_t dz) {       // unlit: red 80
   return (uint16_t)((r << 11) | (g << 5) | b);
 }
 
-G2_HOT static void g2_night_pass(uint16_t* out, int wx0, int wy0, const G2Shaman* sh, int flick) {
+GC_HOT static void g2_night_pass(uint16_t* out, int wx0, int wy0, const G2Shaman* sh, int flick) {
   uint8_t li[GC_W];
   G2Lamps lamps;
   lamps.n = 0; lamps.y0 = wy0;

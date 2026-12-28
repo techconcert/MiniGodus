@@ -103,9 +103,10 @@ void build_palettes(void) {
 }
 
 // The last pass over a strip: colour depth (deep: the game picture) and byte swap.
-static void finish_strip(uint16_t* out, int deep) {
+static inline uint16_t deepen(uint32_t c) { return (uint16_t)(s_cr[c >> 11] | s_cg[(c >> 5) & 63] | s_cb[c & 31]); }
+GC_HOT static void finish_strip(uint16_t* out, int deep) {
   if (deep && g_depth)
-    for (int i = 0; i < GC_STRIP_PIXELS; i++) { uint32_t c = out[i]; out[i] = (uint16_t)(s_cr[c >> 11] | s_cg[(c >> 5) & 63] | s_cb[c & 31]); }
+    for (int i = 0; i < GC_STRIP_PIXELS; i += 2) { uint32_t a = out[i], b = out[i + 1]; out[i] = deepen(a); out[i + 1] = deepen(b); }
   else if (g_swap)
     for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = swapped(out[i]);
 }

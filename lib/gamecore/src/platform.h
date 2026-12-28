@@ -28,3 +28,14 @@
     #define GQ_TEST_SCENE 1
   #endif
 #endif
+
+// The inner drawing loops are worth more code on the clock; the rest of the game is built for size. (clang knows no optimize attribute.)
+#if defined(__GNUC__) && !defined(__clang__)
+  #define GC_HOT __attribute__((optimize("O2"), noinline))
+  #define GC_INLINE __attribute__((always_inline))
+  #define GC_NOINLINE __attribute__((noinline))
+#else
+  #define GC_HOT
+  #define GC_INLINE
+  #define GC_NOINLINE
+#endif
