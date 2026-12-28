@@ -20,6 +20,10 @@ The owner picked art style 1 (Storybook village) after the graphics proof of con
 The clock sends only strips that are marked dirty. The animation of r9 must therefore mark strips like r8 does: never the whole map on every tick while the
 camera stands still. Water moves about 3 times a second, villagers and shaman mark their own rows.
 
+## Reached
+Day 2.0-2.2 M cc, night 2.4-2.6 M cc (the proof of concept: 5.0-5.3 / 6.0-6.4). The limits above are not met; the picture was kept instead. With a still camera
+about 5 of the 13 map strips are redrawn per tick, so this matters mostly while the camera scrolls. Real frame rates must be read on the clock's status page.
+
 ## Art contract (`art/gen.py` writes `lib/gamecore/src/gfx2_art.h`)
 - `G2_SPR[id]` {w = width / 2, h, ox, oy, pal, off_hi}; rows packed one after the other from `G2_DATA[off_hi]`, see `pack_row` in `art/gen.py`;
 - Buildings in snow: no second sprite any more. A building's snowy palette follows its palette: colour v is `G2_PAL[pal + v]`, in snow `G2_PAL[pal + 13 + v]`.

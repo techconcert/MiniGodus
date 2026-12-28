@@ -1,3 +1,14 @@
+What is new in MiniGodus r9:
+
+- A new look, the Storybook village. All buildings, the props, the five monuments, the villagers, the shaman and the land are drawn anew: round terraces with stony cliffs, moving water with foam, steep tiled and thatched roofs, timber frames, smoke from the chimneys, lit windows at night and white roofs in the snow.
+- The top and bottom bars stay white on black, in larger, bolder letters. The summary screen uses the same letters.
+- Stairs are in the right place. r8 often drew them on the flat ground above the cliff, and the east-west ones looked like little bridges. They are now stone steps on the cliff edge, going down to the lower layer. Where people can walk has not changed.
+- Monuments show their building stages behind a wooden scaffold.
+- Villagers keep their walking speed when a picture takes longer to draw. They step about a tenth faster than in r8.
+- Rain is also drawn at night, and fog fades smoothly.
+- Saved worlds from r8 continue.
+- Known limit: drawing one full picture takes the processor about four times as long as in r8 (counted on a simulated chip, not yet measured on a clock). The clock only redraws what changes, so this shows mostly as a lower frame rate while the view scrolls. The status page shows the real frame rate.
+
 What is new in MiniGodus r8:
 
 - Top bar. The order is now the two resources on the left, the weather icon and temperature in the middle, and the clock right aligned at the right edge, with two character widths (24 px) between the temperature and the clock. The temperature has no unit any more (the settings page says which one is shown), so a one or two digit temperature never costs room: the full gap holds for 9999 faith, 48 villagers and 35 degrees (measured: 26 empty columns, the glyphs' own margins included), for 999/48/21 (28) and for a normal town (28). Only a three-character temperature (-10, 100) beside the widest left pair (4-digit faith, 48 villagers) shrinks the gap to what is free: 15 empty columns, never below 6. The left pair is 1 px tighter than in r7. The preview shows the same 240x240 grid as the device (its canvas is only scaled up, to at most 540 px), so the padding is identical there. Tested in test/test_scene.cpp (24 or more for each positive case, 6 or more for -10).
