@@ -194,6 +194,7 @@ int main() {
     uint32_t bad0 = world_audit_get(2), steps0 = world_audit_get(0), ramp0 = world_audit_get(1), jumps0 = world_audit_get(3), long0 = world_audit_get(4);
     std::vector<Pos> last(MAXV, Pos{-1, -1});
     Pos sh_last = {-1, -1};
+    int sh_px = 0, sh_py = 0;
     int wall = 7 * 60 + 59;
     long unreach_here = 0;
     for (int d = 0; d < days; d++)
@@ -222,6 +223,11 @@ int main() {
             }
             last[i] = p;
           }
+          // A walk is at most 2 px in 40 ms. More means he was nudged aside (the ground under him was taken): the game counts only jumps of more
+          // than two tiles in the audit, so the nudge is recognised here.
+          int px = (int)gc_query(GQ_Q_SHAMAN_X), py = (int)gc_query(GQ_Q_SHAMAN_Y);
+          if (std::abs(px - sh_px) + std::abs(py - sh_py) > 4) sh_last = Pos{-1, -1};
+          sh_px = px; sh_py = py;
           Pos s = {(int)((gc_query(GQ_Q_SHAMAN_X) + 8) >> 4), (int)((gc_query(GQ_Q_SHAMAN_Y) + 8) >> 4)};
           if (sh_last.x >= 0 && std::abs(s.x - sh_last.x) + std::abs(s.y - sh_last.y) == 1) {
             seen_steps++;
