@@ -19,9 +19,14 @@ for i, (w, h, ox, oy, p, off) in enumerate(recs):
         x, y, rh = 0, y + rh + 2, 0
     q = (p + (snow and i < names.index("G2_MONSITE"))) * 16 if p != 255 else None
     for r in range(h):
-        for c in range(w * 2):
-            v = data[off + r * w + c // 2]
-            v = v & 15 if c & 1 else v >> 4
+        row, e, off = [], off + 1 + data[off], off + 1
+        while off < e:
+            t = data[off]; off += 1
+            if t == 0:
+                row += [data[off] >> 4] * ((data[off] & 15) + 5); off += 1
+            else:
+                row += [0] * t if t < 16 else [15] * ((t & 15) + 1) if t >= 240 else [t >> 4, t & 15]
+        for c, v in enumerate(row):
             if v:
                 k = pal[q + v] if q is not None else v * 0x1082
                 col = (60, 100, 46) if v == 15 and q is not None else (80, 120, 160) if v == 14 and q is not None else ((k >> 11) << 3, (k >> 5 & 63) << 2, (k & 31) << 3)

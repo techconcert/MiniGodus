@@ -198,7 +198,7 @@ def well(m):
 
 
 def fish_hut(m):
-    m.box(2, 5, 0, 14, 14, 9, PLANK); m.gable(2, 5, 14, 14, 9, 7, BLUE, PLANK, "y", over=2, thick=1.8); door(m, 5, 4, 7, 14.3, WOOD, DARK); win(m, 10.4, 4, 2, 3, 14.3, WOOD)
+    m.box(2, 6, 0, 14, 14, 8, PLANK); m.gable(2, 6, 14, 14, 8, 5, BLUE, PLANK, "y", over=2, thick=1.8); door(m, 5, 4, 7, 14.3, WOOD, DARK); win(m, 10.4, 4, 2, 3, 14.3, WOOD)
 
 
 # ------------------------------------------------------------------ the monuments (48 x 48)

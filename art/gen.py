@@ -20,7 +20,7 @@ def table(name, typ, vals, group, dims=""):
     w = {"uint8_t": 1, "int8_t": 1, "uint16_t": 2, "uint32_t": 4}[typ]
     sizes[group] = sizes.get(group, 0) + w * len(vals)
     body = ",".join(str(v) for v in vals)
-    out.append(f"static const {typ} {name}[{len(vals)}] GC_ROM_ATTR = {{{body}}};")
+    out.append(f"alignas(4) static const {typ} {name}[{len(vals)}] GC_ROM_ATTR = {{{body}}};")
 
 
 # ------------------------------------------------------------------ textures (64x64, tileable)
@@ -219,6 +219,34 @@ def quant(c, maxc=13):
     return pal, {q: pal.index(m[q]) + 1 for q in m}
 
 
+def pack_row(px):
+    """One row of a sprite: a byte with the number of bytes that follow, then tokens.
+    0x0n: n clear pixels (1..15). 0xFn: n + 1 shadow pixels. 0x00, 0xcn: n + 5 pixels of colour c. 0xab (a = 1..14): pixel a, then pixel b (b may be 0 or 15).
+    Clear pixels at the end of the row are left out."""
+    while px and px[-1] == 0:
+        px = px[:-1]
+    out, i = [], 0
+
+    def run(v, most):
+        j = i
+        while j < len(px) and px[j] == v and j - i < most:
+            j += 1
+        return j - i
+    while i < len(px):
+        v = px[i]
+        if v == 0:
+            n = run(0, 15); out.append(n)
+        elif v == 15:
+            n = run(15, 16); out.append(0xF0 | (n - 1))
+        elif run(v, 20) >= 5:
+            n = run(v, 20); out += [0, v << 4 | (n - 5)]
+        else:
+            n = 2; out.append(v << 4 | (px[i + 1] if i + 1 < len(px) else 0))
+        i += n
+    assert len(out) < 256
+    return [len(out)] + out
+
+
 def add(name, c, idx=None, group="sprites"):
     """Quantises, trims and packs a canvas. idx: the pixels already are palette numbers (1: people, else the palette)."""
     ys = [y for y in range(c.h) if any(c.p[y])]
@@ -238,8 +266,7 @@ def add(name, c, idx=None, group="sprites"):
     w = (x1 - x0 + 1) // 2
     new = []
     for y in range(y0, y1):
-        row = [m[c.p[y][x]] if x < c.w else 0 for x in range(x0, x0 + w * 2)]
-        new.extend((a << 4) | b for a, b in zip(row[::2], row[1::2]))
+        new.extend(pack_row([m[c.p[y][x]] if x < c.w else 0 for x in range(x0, x0 + w * 2)]))
     off = bytes(data).find(bytes(new))                # the same shape in other colours is stored once
     if off < 0:
         off = len(data); data.extend(new)
@@ -248,6 +275,19 @@ def add(name, c, idx=None, group="sprites"):
 
 
 SNOWCAP = [r565(q) for q in hx("7f92c4 a9bbdd cbd9ef e6eef9 ffffff")]
+
+
+def add_like(name, c, base, base_name):
+    """A recoloured copy of a sprite: the same data with its own palette."""
+    pal, m = quant(base); sums = {}
+    for y in range(c.h):
+        for x in range(c.w):
+            q, b = c.p[y][x], base.p[y][x]
+            if isinstance(b, tuple) and isinstance(q, tuple):
+                sums.setdefault(m[b], []).append(q)
+    p16 = [0] + [r565(tuple(sum(v[i] for v in sums[k]) // len(sums[k]) for i in range(3))) for k in range(1, len(pal) + 1)] + [0] * (15 - len(pal))
+    w, h, ox, oy, _, off = recs[names.index(base_name)]
+    recs.append((w, h, ox, oy, len(pals), off)); pals.append(p16); names.append(name)
 
 
 def part(c, roof):
@@ -287,7 +327,7 @@ for k in range(3):
     add(f"TREE{k}", A.tree(k))
 SAV = hx("3a3426 5e5230 86743a ad9848 d0ba5e ecdc8c")
 for k in range(3):
-    add(f"SAVT{k}", A.tree(k, SAV))
+    add_like(f"SAVT{k}", A.tree(k, SAV), A.tree(k), f"TREE{k}")
 for k in range(3):
     add(f"PINE{k}", A.pine(k, 0))
 for k in range(3):
@@ -398,7 +438,7 @@ out.append("// where the smoke leaves the chimney, from the top left of the foot
 out.append("static const int8_t G2_CHIMNEY[4][2] = {{23, -15}, {37, -25}, {8, -24}, {21, -29}};")
 table("G2_DATA", "uint8_t", data, "sprites")
 table("G2_PAL", "uint16_t", [v for p in pals for v in p], "sprites")
-out.append("struct G2Spr { uint8_t w, h; int8_t ox, oy; uint16_t pal, off_hi; };      // w in bytes (2 pixels); off = off_hi * 1")
+out.append("struct G2Spr { uint8_t w, h; int8_t ox, oy; uint16_t pal, off_hi; };      // w: width / 2; off_hi: where its rows start in G2_DATA, each row packed (see pack_row in art/gen.py)")
 assert len(data) < 65536, len(data)
 out.append("static const G2Spr G2_SPR[] GC_ROM_ATTR = {" + ",".join("{%d,%d,%d,%d,%d,%d}" % r for r in recs) + "};")
 sizes["sprites"] += 8 * len(recs)

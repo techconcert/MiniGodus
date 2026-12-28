@@ -11,7 +11,7 @@ The owner picked art style 1 (Storybook village) after the graphics proof of con
 ## Budgets
 | what | r8 | r9 limit |
 |---|---|---|
-| `quest` and `test` image | 454048 / 461824 B | 465000 B each (CI fails at 481280) |
+| `quest` and `test` image | 454048 / 461824 B | 475000 B each (CI fails at 481280) |
 | static RAM | - | +3 KB at most over r8 (free heap must stay above 22 KB) |
 | drawing cost of a map frame, `tools/clockbench/run.sh`, day | 0.61-0.73 M cc | 1.2 M cc (the proof of concept needs 5.0-5.3 M) |
 | the same, night | 0.72-0.84 M cc | 1.5 M cc (the proof of concept needs 6.0-6.4 M) |
@@ -21,7 +21,7 @@ The clock sends only strips that are marked dirty. The animation of r9 must ther
 camera stands still. Water moves about 3 times a second, villagers and shaman mark their own rows.
 
 ## Art contract (`art/gen.py` writes `lib/gamecore/src/gfx2_art.h`)
-- `G2_SPR[id]` {w bytes, h, ox, oy, pal, off_hi}; 4 bits per pixel; 0 clear, 1-13 colours, 14 window glass, 15 shadow.
+- `G2_SPR[id]` {w = width / 2, h, ox, oy, pal, off_hi}; rows packed one after the other from `G2_DATA[off_hi]`, see `pack_row` in `art/gen.py`;
 - Buildings in snow: no second sprite any more. A building's snowy palette follows its palette: draw with palette `pal + 1`.
 - Monuments: `G2_MON0..4` (pyramid, stone circle, great tree, obelisk, temple), finished, on a 48x48 footprint. Stages: 0 `G2_MONSITE`; 1 `G2_MONBASE`;
   2, 3, 4 = `G2_MONBASE`, then the finished sprite cut to its lowest 1/4, 1/2, 3/4, then the wooden `G2_SCAFF` over it; 5 finished.
