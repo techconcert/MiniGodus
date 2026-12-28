@@ -6,4 +6,4 @@ The look of MiniGodus up to r8, kept for reference after r9 replaced it (docs/DE
 - `assets/`: the PNG sheets only r8 drew with. `tools/`: the scripts that made them (frozen: their paths still point where the files used to be).
 - `src/`: the art id headers the r8 renderer used.
 
-The display-test scene still uses `assets/src/tiles.png` and `chars.png` (`tools/png2tiles.py`).
+`assets/src_display_test/`: the 16x16 sheets the display-test scene drew with until r9 (it now uses the game's own art).

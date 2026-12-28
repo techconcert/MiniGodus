@@ -1041,3 +1041,22 @@ void gfx2_band(uint16_t* out, const char* s) {
   if (mid) w = g2_text(0, 0, s, 1, 0);
   g2_text(out, (GC_W - w) / 2, s, mid, 0xFFFF);
 }
+
+#if GQ_TEST_SCENE
+// ---------------------------------------------------------------- the display test's picture: grass with a path round, a pond, trees and rocks, a figure
+void gfx2_test_strip(uint16_t* out, int y0, const G2Shaman* walker, int frame) {
+  uint16_t* p = out;
+  for (int y = y0; y < y0 + GC_STRIP_H; y++)
+    for (int x = 0; x < GC_W; x++) {
+      int dx = x - 120, dy = (y - 120) * 2, d = dx * dx + dy * dy, edge = x > y ? x : y, low = x < y ? x : y;
+      uint16_t c;
+      if (d < 48 * 48) c = GC_RD16(&G2_WATER[d < 40 * 40 ? 8 + ((g2_noise(x + frame * 5, y) + 8) >> 2) : 2]);
+      else if ((low >= 34 && low < 48 && edge < 208) || (edge >= 194 && edge < 208 && low >= 34)) c = GC_RD16(&G2_RAMP[M_DIRT * 8 + g2_t4(G2_SOFT, x & 63, y & 63)]);
+      else c = GC_RD16(&G2_RAMP[M_G4 * 8 + g2_t4(G2_GRASS, x & 63, y & 63)]);
+      *p++ = c;
+    }
+  static const uint8_t THINGS[][3] = {{62, 56, G2_TREE0}, {150, 52, G2_TREE0 + 1}, {104, 62, G2_ROCK0}, {70, 160, G2_ROCK1}, {146, 160, G2_TREE0 + 2}};
+  for (auto& t : THINGS) g2_spr(out, 0, y0, t[0], t[1], t[2]);
+  g2_shaman(out, 0, y0, walker);
+}
+#endif

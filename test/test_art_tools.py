@@ -1,5 +1,4 @@
-"""Art tool tests: lib/gamecore/src/assets_gen.h is what tools/png2tiles.py produces today (the 5x7 font, the palette and the display test's
-sheets), deterministically and within its budget, and the palette is sane. (The game's own art, gfx2_art.h, is made by art/gen.py and is
+"""Art tool tests: lib/gamecore/src/assets_gen.h is what tools/png2tiles.py produces today (the 5x7 font and the palette), deterministically and within its budget, and the palette is sane. (The game's own art, gfx2_art.h, is made by art/gen.py and is
 committed as generated.)
 
     python3 test/test_art_tools.py
@@ -37,10 +36,9 @@ def test_png2tiles():
         check(outs[0] == outs[1], "png2tiles is deterministic")
         committed = open(os.path.join(ROOT, "lib", "gamecore", "src", "assets_gen.h")).read()
         check(outs[0] == committed, "assets_gen.h is stale: run python tools/png2tiles.py")
-        for name in ("GC_PALETTE", "GC_FONT", "GC_TILES_CELLS", "GC_CHARS_CELLS"):
+        for name in ("GC_PALETTE", "GC_FONT"):
             check(name in outs[0], f"{name} is generated")
-        # budget: only the font, the palette and the display test's two sheets (about 15 KB in flash). The sum counts declarations and
-        # definitions, so it is twice the bytes in flash.
+        # budget: only the font and the palette. The sum counts declarations and definitions, so it is twice the bytes in flash.
         size = 0
         for m in re.finditer(r"const (?:uint8_t|uint16_t) (GC_\w+)\[([\d\]\[]+)\]", outs[0]):
             dims = [int(x) for x in re.findall(r"\d+", m.group(2))]
@@ -49,7 +47,7 @@ def test_png2tiles():
                 n *= x
             size += n * (2 if "uint16_t" in m.group(0) else 1)
         print("art tables:", size // 2, "bytes")
-        check(size < 32 * 1024, f"art tables are {size} bytes (declarations and definitions), over the budget")
+        check(size < 2 * 1024, f"art tables are {size} bytes (declarations and definitions), over the budget")
 
 
 if __name__ == "__main__":

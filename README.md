@@ -346,12 +346,10 @@ a seed picker (type a seed and press **Load seed** to see exactly that world), a
 never the same landform and climate as before), menus to force a landform or climate, live weather, sleep mode,
 WiFi state, jump to a day, and time scale.
 
-Art: tiles and sprites are `assets/src/*.png` on a 16x16 grid with the 16-colour palette in
-`tools/palette.py`. After editing run `python tools/png2tiles.py`. The world art is made by
-`python tools/make_world_art.py` (terrain quarters painted with roles, trees and boulders, the shaman, the top bar icons),
-which you can also edit by hand afterwards; the climate palettes are in `tools/palette.py` too. The README pictures come
+Art: the game's picture (textures, sprites, letters) is drawn by `python3 art/gen.py`, which writes `lib/gamecore/src/gfx2_art.h`; `python3 art/sheet.py out.png`
+shows it. The small 5x7 font and the 16-colour UI palette come from `python tools/png2tiles.py` (`tools/font5x7.py`, `tools/palette.py`). The README pictures come
 from `python tools/make_screenshots.py` (it builds `tools/shots.cpp`, a host renderer that uses the real game core).
-Python tests: `python3 test/test_art_tools.py`. The building sprites (`village.png`, ids in `village_art_ids.h`) are drawn by the same script.
+Python tests: `python3 test/test_art_tools.py`.
 
 ## Repository layout
 
@@ -363,8 +361,8 @@ lib/gamecore/    portable game core (no heap, no libc), used by the firmware and
                  village.cpp (villagers, buildings; shaman.inc.h is the shaman's brain: needs, site search, terraforming;
                  nature.inc.h: forest, fish; savepack.inc.h: the village's share of the saved game), reclog.cpp (flash record log)
 lib/gqsafe/      pure decision code of the recovery layer (boot counters, WiFi ladder, upload checks)
-assets/src/      editable PNG sheets (terrain quarters, objects, shaman, icons)
-tools/           asset converter, version stamp, .bin safety checks, source lint, CI guards
+art/             the art generator (writes gfx2_art.h)
+tools/           font and palette converter, version stamp, .bin safety checks, source lint, CI guards
 firmware/config_page.h  source of the /config page; the firmware serves the gzip copy in config_page_gz.h (run tools/gen_config_gz.py after editing it, CI verifies)
 docs/            design (DESIGN.md), the owner's recovery guide, screenshots/
 preview/         browser preview (WebAssembly)
