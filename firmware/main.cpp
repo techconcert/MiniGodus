@@ -128,18 +128,35 @@ void loop() {
   if (now - s_lastStatus > 1000) { s_lastStatus = now; updateStatus(); }
 
   uint32_t mask = gc_dirty_mask();
-  gc_clear_dirty();
-  if (screenOff) { delay(50); return; }
+  if (screenOff) { gc_clear_dirty(); delay(50); return; }
   static bool firstFrame = true;
+  // RECOVERY-CHANGE (r10): only the dirty 24 px blocks of a strip are drawn and sent. Runs of blocks with at most one clean block between them
+  // are joined. A run is drawn down the strips below that have the very same one: the renderer then carries its terrain rows on.
+  uint16_t todo[GC_ROWS];
+  for (int s = 0; s < GC_ROWS; s++) todo[s] = (uint16_t)((mask & (1u << s)) ? gc_dirty_cols(s) : 0);
   for (int s = 0; s < GC_ROWS; s++) {
-    if (!(mask & (1u << s))) continue;
-    if (firstFrame) safety::stage(6);
-    safety::tickMarker(11);              // RECOVERY-CHANGE (chunk1): stage 11 = render
-    gc_render_strip(s, s_strip);
-    if (firstFrame) safety::stage(7);
-    lcd::pushRows(s * GC_STRIP_H, GC_STRIP_H, s_strip);
-    if (firstFrame) safety::stage(8);
+    while (todo[s]) {
+      int a = 0;
+      while (!((todo[s] >> a) & 1)) a++;
+      int e = a + 1;
+      while ((todo[s] >> e) & 3) e++;
+      const uint32_t span = ((1u << (e - a)) - 1) << a;                                    // the run's blocks
+      const uint32_t near = (((1u << (e - a + 4)) - 1) << a) >> 2;                          // and two to each side
+      for (int k = s; k < GC_ROWS; k++) {
+        const uint32_t c = todo[k] & near, gap = span & ~c;                                 // the same run: both ends, no hole of two blocks
+        if ((c & ~span) || (gap & (gap >> 1)) || !((c >> a) & (c >> (e - 1)) & 1)) break;
+        if (firstFrame) safety::stage(6);
+        safety::tickMarker(11);          // RECOVERY-CHANGE (chunk1): stage 11 = render
+        gc_render_part(k, s_strip, a * 24, e * 24);
+        if (firstFrame) safety::stage(7);
+        if (e - a == GC_W / 24) lcd::pushRows(k * GC_STRIP_H, GC_STRIP_H, s_strip);
+        else lcd::pushRect(a * 24, k * GC_STRIP_H, (e - a) * 24, GC_STRIP_H, s_strip + a * 24);
+        if (firstFrame) safety::stage(8);
+        todo[k] &= (uint16_t)~span;
+      }
+    }
   }
+  gc_clear_dirty();
   if (firstFrame) { firstFrame = false; safety::stage(9); }
   else safety::tickMarker(9);            // RECOVERY-CHANGE (chunk1): stage 9 = frame done
 

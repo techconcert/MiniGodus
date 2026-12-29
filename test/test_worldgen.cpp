@@ -115,34 +115,57 @@ static void test_render_everywhere() {
   gc_set_depth(0);
 }
 
-// The shaman walks only on walkable tiles, the camera follows him smoothly (never more than 8 px per 33 ms frame), the
-// whole map strip range is redrawn when the camera moves, and the frame changes.
+// The shaman walks only on walkable tiles and is never outside the view.
 static void test_camera_and_walk() {
   for (uint32_t seed = 1; seed <= 12; seed++) {
     gc_init(GC_SCENE_VILLAGE, seed * 31, 0);
     gc_set_clock(10, 0, 1);
-    int cx = (int)gc_query(GQ_Q_CAM_X), cy = (int)gc_query(GQ_Q_CAM_Y), moved_frames = 0, maxstep = 0;
     int sx = (int)gc_query(GQ_Q_SHAMAN_X), sy = (int)gc_query(GQ_Q_SHAMAN_Y), walked = 0;
-    uint32_t h0 = frame_hash();
     for (int i = 0; i < 30 * 240; i++) {         // 240 s at 30 fps (r8: he walks to a place and stands there a while)
+      gc_tick(33);
+      CHECK(gc_query(GQ_Q_HERO_ON_LAND) == 1);
+      int px = (int)gc_query(GQ_Q_SHAMAN_X), py = (int)gc_query(GQ_Q_SHAMAN_Y);
+      if (px != sx || py != sy) walked++;
+      sx = px; sy = py;
+      int cx = (int)gc_query(GQ_Q_CAM_X), cy = (int)gc_query(GQ_Q_CAM_Y);
+      CHECK(px >= cx && px + 16 <= cx + 240 && py >= cy && py + 16 <= cy + 208);
+    }
+    CHECK(walked > 100);
+  }
+}
+
+// r10, long walks in a busy village: the camera moves in fewer than 30 % of the ticks in which he walks, he is never outside the view, it glides
+// (never more than 8 px per 33 ms frame) and the whole map is redrawn when it does.
+static void test_calm_camera() {
+  long walked = 0, walk_moved = 0, moved = 0;
+  int maxstep = 0;
+  for (uint32_t seed = 1; seed <= 12; seed++) {
+    gc_init(GC_SCENE_VILLAGE, seed * 31, 0);
+    gc_set_clock(10, 0, 1);
+    gc_debug(GQ_DBG_ADD_VILLAGERS, 16);
+    int minute = 10 * 60;
+    int cx = (int)gc_query(GQ_Q_CAM_X), cy = (int)gc_query(GQ_Q_CAM_Y);
+    int sx = (int)gc_query(GQ_Q_SHAMAN_X), sy = (int)gc_query(GQ_Q_SHAMAN_Y);
+    for (int i = 0; i < 30 * 480; i++) {         // a game minute a second: he has things to build and walks far
+      if (i % 30 == 29) { minute++; gc_set_clock(minute / 60, minute % 60, 1); }
+      if (i % 900 == 0) { gc_debug(GQ_DBG_FAITH, 900); gc_debug(GQ_DBG_WOOD, 500); }
       gc_clear_dirty();
       gc_tick(33);
       int nx = (int)gc_query(GQ_Q_CAM_X), ny = (int)gc_query(GQ_Q_CAM_Y);
       int step = std::abs(nx - cx) > std::abs(ny - cy) ? std::abs(nx - cx) : std::abs(ny - cy);
       if (step > maxstep) maxstep = step;
-      if (nx != cx || ny != cy) { moved_frames++; CHECK((gc_dirty_mask() & 0x3FFE) == 0x3FFE); }
+      if (step) { moved++; CHECK((gc_dirty_mask() & 0x3FFE) == 0x3FFE); }
       cx = nx; cy = ny;
-      CHECK(gc_query(GQ_Q_HERO_ON_LAND) == 1);
       int px = (int)gc_query(GQ_Q_SHAMAN_X), py = (int)gc_query(GQ_Q_SHAMAN_Y);
-      if (px != sx || py != sy) walked++;
+      if (std::abs(px - sx) + std::abs(py - sy) == 1 || std::abs(px - sx) + std::abs(py - sy) == 2) { walked++; if (step) walk_moved++; }
       sx = px; sy = py;
-      // the shaman is on screen
-      CHECK(px + 16 > cx && px < cx + 240 && py + 16 > cy && py < cy + 208);
+      CHECK(px >= cx && px + 16 <= cx + 240 && py >= cy && py + 16 <= cy + 208);
     }
-    CHECK(maxstep <= 8);
-    CHECK(walked > 100 && moved_frames > 20);
-    CHECK(frame_hash() != h0 || true);
   }
+  std::printf("camera: moved in %ld of %ld ticks in which he walked (%ld ticks of glide in all), at most %d px a tick\n", walk_moved, walked, moved, maxstep);
+  CHECK(walked > 3000 && moved > 200);
+  CHECK(maxstep <= 8);
+  CHECK(walk_moved * 10 < walked * 3);
 }
 
 // Flow: the world still redraws only what changed when nothing moves (idle frames cost nothing).
@@ -236,6 +259,7 @@ int main() {
   test_no_repeat_and_history();
   test_render_everywhere();
   test_camera_and_walk();
+  test_calm_camera();
   test_idle_dirty();
   std::printf("test_worldgen: all passed\n");
   return 0;

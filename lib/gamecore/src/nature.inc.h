@@ -26,6 +26,11 @@ static uint8_t  s_bolt_x, s_bolt_end;
 static uint32_t s_bolt_seed, s_vis;
 static int16_t  s_cs[4][2];                   // cloud shadows, world pixels
 
+// r10: the renderer draws only columns g2_x0 .. g2_x1 - 1 of a map strip (multiples of 24); the others are not sent. Drawing outside is harmless.
+static uint8_t g2_x0, g2_x1 = GC_W;
+alignas(4) static const uint8_t G2_BAYER[16] GC_ROM_ATTR = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+static inline int g2_bayer(int i) { return (int)GC_RD8(&G2_BAYER[i]); }
+
 static uint32_t vrnd(void) { s_vis ^= s_vis << 13; s_vis ^= s_vis >> 17; s_vis ^= s_vis << 5; return s_vis; }
 
 static void nature_reset(void) {
@@ -332,7 +337,7 @@ void weather_tick(uint32_t dt, int night) {
   }
   if (kind) {
     s_pacc = (uint16_t)(s_pacc + dt);
-    if (s_pacc >= 150) {         // the whole map is redrawn for every step: 6 to 7 times a second
+    if (s_pacc >= 150) {         // 6 to 7 steps a second. Rain marks the blocks its drops leave and enter (g2_signature); snow redraws the map
       s_pacc = (uint16_t)(s_pacc - 150); s_pstep++;
       for (int i = 0; i < s_pn; i++) {
         int x = s_px[i], y = s_py[i];
@@ -343,7 +348,7 @@ void weather_tick(uint32_t dt, int night) {
         if (y >= 208) { y -= 208; if (kind != 3 || (vrnd() & 1)) x = (int)(vrnd() % 240); }
         s_px[i] = (uint8_t)x; s_py[i] = (uint8_t)y;
       }
-      g_dirty |= MAPSTRIPS;
+      if (kind == 3) g_dirty |= MAPSTRIPS;
     }
   }
   if (kind == 2) {
@@ -367,7 +372,7 @@ void weather_tick(uint32_t dt, int night) {
 
 void weather_ground(uint16_t* out, int wx0, int wy0) {
   if (s_wet < 16) return;
-  int ty0 = wy0 >> 4, ty1 = (wy0 + GC_STRIP_H - 1) >> 4, tx0 = wx0 >> 4, tx1 = (wx0 + GC_W - 1) >> 4;
+  int ty0 = wy0 >> 4, ty1 = (wy0 + GC_STRIP_H - 1) >> 4, tx0 = (wx0 + g2_x0) >> 4, tx1 = (wx0 + g2_x1 - 1) >> 4;
   if (ty0 < 0) ty0 = 0;
   if (tx0 < 0) tx0 = 0;
   if (ty1 > WM - 1) ty1 = WM - 1;
@@ -393,14 +398,13 @@ void weather_sky(uint16_t* out, int wx0, int wy0, int s) {
   (void)wx0; (void)wy0;
   if (w == GQ_W_FOG) {
     const uint16_t fog = s_dim ? 0x31A8 : 0xCE79;
-    static const uint8_t DITHER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
     for (int r = 0; r < GC_STRIP_H; r++) {      // thicker in the distance (the top of the screen): 75, 62, 50 and 25 %, dithered into each other
       int q = (y0 - GC_STRIP_H + r - 24) * 16 / 52;
       q = q < 0 ? 0 : (q > 48 ? 48 : q);
       uint16_t* p = out + r * GC_W;
-      for (int i = 0; i < GC_W; i++) {
+      for (int i = g2_x0; i < g2_x1; i++) {
         uint16_t c = p[i], a = blend50(c, fog), b = blend50(a, fog);
-        int level = (q + DITHER[(r & 3) * 4 + (i & 3)]) >> 4;
+        int level = (q + g2_bayer((r & 3) * 4 + (i & 3))) >> 4;
         p[i] = level == 0 ? b : (level == 1 ? blend50(a, b) : (level == 2 ? a : blend50(a, c)));
       }
     }

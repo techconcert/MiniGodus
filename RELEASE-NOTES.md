@@ -1,3 +1,11 @@
+What is new in MiniGodus r10:
+
+- Smoother movement. The camera no longer follows every step of the shaman: it stands still while he walks through the view and glides once when he comes near an edge, or goes to bed.
+- Only the parts of the picture that change are drawn and sent to the display. While he walks and the camera stands still that is about a tenth to a fifth of the map.
+- The water moves strip by strip instead of all at once, and rain redraws only the places where the drops are.
+- Saved worlds continue. The look, the rules of the game and the update page have not changed.
+- Known limit: while the camera glides, the whole map is still redrawn, so the glide itself is less smooth than the walk. In snowfall the whole map is redrawn 6 to 7 times a second.
+
 What is new in MiniGodus r9:
 
 - A new look, the Storybook village. All buildings, the props, the five monuments, the villagers, the shaman and the land are drawn anew: round terraces with stony cliffs, moving water with foam, steep tiled and thatched roofs, timber frames, smoke from the chimneys, lit windows at night and white roofs in the snow.

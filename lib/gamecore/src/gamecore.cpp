@@ -9,6 +9,7 @@
 
 uint16_t g_ui[16];      // text of the safe mode screen
 uint32_t g_dirty;
+uint16_t g_dirty_cols[GC_ROWS - 2];
 char     g_status[4][32];
 int      g_hour, g_min, g_clock_valid;
 
@@ -89,11 +90,15 @@ void build_palettes(void) {
 
 // The last pass over a strip: colour depth (deep: the game picture) and byte swap.
 static inline uint16_t deepen(uint32_t c) { return (uint16_t)(s_cr[c >> 11] | s_cg[(c >> 5) & 63] | s_cb[c & 31]); }
-GC_HOT static void finish_strip(uint16_t* out, int deep) {
+GC_HOT static void finish_run(uint16_t* out, int n, int deep) {      // n: even
   if (deep && g_depth)
-    for (int i = 0; i < GC_STRIP_PIXELS; i += 2) { uint32_t a = out[i], b = out[i + 1]; out[i] = deepen(a); out[i + 1] = deepen(b); }
+    for (int i = 0; i < n; i += 2) { uint32_t a = out[i], b = out[i + 1]; out[i] = deepen(a); out[i + 1] = deepen(b); }
   else if (g_swap)
-    for (int i = 0; i < GC_STRIP_PIXELS; i++) out[i] = swapped(out[i]);
+    for (int i = 0; i < n; i++) out[i] = swapped(out[i]);
+}
+static void finish_strip(uint16_t* out, int deep, int x0, int x1) {
+  if (x1 - x0 == GC_W) finish_run(out, GC_STRIP_PIXELS, deep);
+  else for (int r = 0; r < GC_STRIP_H; r++) finish_run(out + r * GC_W + x0, x1 - x0, deep);
 }
 
 extern "C" void gc_set_depth(int percent) {
@@ -305,17 +310,33 @@ extern "C" void gc_set_fps(int fps_x10) {
 #endif
 }
 
-extern "C" uint32_t gc_dirty_mask(void) { return g_dirty; }
-extern "C" void gc_clear_dirty(void) { g_dirty = 0; }
+extern "C" uint32_t gc_dirty_mask(void) {
+  uint32_t m = g_dirty;
+  for (int s = 1; s <= GC_ROWS - 2; s++) if (g_dirty_cols[s - 1]) m |= 1u << s;
+  return m;
+}
+extern "C" uint32_t gc_dirty_cols(int s) {
+  if (s < 0 || s >= GC_ROWS) return 0;
+  if (g_dirty & (1u << s)) return (1u << G2_COLS) - 1;
+  return s >= 1 && s <= GC_ROWS - 2 ? g_dirty_cols[s - 1] : 0;
+}
+extern "C" void gc_clear_dirty(void) {
+  g_dirty = 0;
+  for (int k = 0; k < GC_ROWS - 2; k++) g_dirty_cols[k] = 0;
+}
 extern "C" void gc_mark_all_dirty(void) { g_dirty = (1u << GC_ROWS) - 1; }
 
-extern "C" void gc_render_strip(int s, uint16_t* out) {
+extern "C" void gc_render_part(int s, uint16_t* out, int x0, int x1) {
   if (s < 0 || s >= GC_ROWS) return;
+  if (x0 < 0 || x1 > GC_W || x0 >= x1 || ((x0 | x1) & 3)) { x0 = 0; x1 = GC_W; }
+  gfx2_clip(x0, x1);
   if (g_scene == GC_SCENE_INFO) info_render(s, out);
   else if (g_scene == GC_SCENE_VILLAGE) world_render(s, out);
 #if GQ_TEST_SCENE
   else if (g_scene == GC_SCENE_TEST) test_render(s, out);
 #endif
   else info_render(s, out);
-  finish_strip(out, g_scene != GC_SCENE_INFO);
+  gfx2_clip(0, GC_W);
+  finish_strip(out, g_scene != GC_SCENE_INFO, x0, x1);
 }
+extern "C" void gc_render_strip(int s, uint16_t* out) { gc_render_part(s, out, 0, GC_W); }
