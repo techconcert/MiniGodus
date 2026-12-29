@@ -464,9 +464,10 @@ static void test_render() {
   for (int i = 0; i < 600; i++) gc_tick(100);
   gc_clear_dirty();
   gc_tick(100);
-  int idle_dirty = __builtin_popcount(gc_dirty_mask() & 0x3FFE);
-  std::printf("dirty map strips per 100 ms: rain %d, idle clear %d\n", rain_dirty, idle_dirty);
-  CHECK(idle_dirty <= 4);                                                   // idle: only what changed
+  int idle_dirty = 0;                                                       // in blocks of 24 columns (130 on the map)
+  for (int s = 1; s <= 13; s++) idle_dirty += __builtin_popcount(gc_dirty_cols(s));
+  std::printf("in 100 ms: rain %d dirty map strips, idle clear %d dirty blocks\n", rain_dirty, idle_dirty);
+  CHECK(idle_dirty <= 40);                                                  // idle: only what changed (at most 4 strips' worth)
   gc_set_option(GC_OPT_SLEEP_MODE, 0);
   // night dims the map
   weather(GQ_W_CLEAR, 150);

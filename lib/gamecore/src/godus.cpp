@@ -20,7 +20,10 @@ static int      s_cast, s_band_base;
 static uint8_t  s_band_n;
 static uint32_t s_label_h;                          // hash of the label last drawn: the band is redrawn when what he does changes
 enum { CAST_MS = 800 };
+enum { MARGIN_X = 40, MARGIN_Y = 36, KEEP_X = 56, KEEP_Y = 48, GLIDE_PX_S = 170, GLIDE_MIN_MS = 250 };
 static int      s_cam_x, s_cam_y, s_cam_free;     // camera (top left, world pixels)
+static int16_t  s_gl_x0, s_gl_y0, s_gl_x1, s_gl_y1;      // the camera's glide: from, to,
+static uint16_t s_gl_t, s_gl_len;                        // time passed and its length in ms; length 0: it stands still
 static uint32_t s_move_acc, s_water_acc, s_band_acc, s_hud_acc, s_pause, s_play_ms;
 static uint8_t  s_hud_alt;
 static int      s_band_cur;                       // 0..3 status line, 4 = day line, 5 = the shaman's project
@@ -132,7 +135,7 @@ static void place_shaman(void) {
   s_sh.act = GQ_ACT_WANDER; s_sh.abed = 0;
   s_spot_k = 0; s_spot_going = s_spot_at = 0; s_idle_ph = 0; s_idle_acc = 0; s_band_n = 0;
   s_moving = s_walking = 0; s_pause = 1000; s_going_to_bed = 0; s_work = 0; s_cast = 0; s_goal_adj = 0;
-  s_cam_free = 0;
+  s_cam_free = 0; s_gl_len = 0;
   s_cam_x = cam_clamp_x(s_sh.x + 8 - CAM_W / 2);
   s_cam_y = cam_clamp_y(s_sh.y + 8 - CAM_H / 2);
 }
@@ -268,19 +271,40 @@ void world_status_changed(void) { g_dirty |= 1u << BAND_STRIP; }
 void world_weather_changed(void) { g_dirty |= 1u | MAP_STRIPS; }
 
 // ------------------------------------------------------------------- simulation
-static void follow_camera(void) {
-  if (s_cam_free) return;
-  int lead_x = s_sh.dir == DIR_RIGHT ? 24 : (s_sh.dir == DIR_LEFT ? -24 : 0);
-  int lead_y = s_sh.dir == DIR_DOWN ? 16 : (s_sh.dir == DIR_UP ? -16 : 0);
-  if (!s_moving) lead_x = lead_y = 0;
-  int tx = cam_clamp_x(s_sh.x + 8 + lead_x - CAM_W / 2), ty = cam_clamp_y(s_sh.y + 8 + lead_y - CAM_H / 2);
-  int dx = tx - s_cam_x, dy = ty - s_cam_y;
-  int sx = dx / 8, sy = dy / 8;
-  if (!sx && dx) sx = dx > 0 ? 1 : -1;
-  if (!sy && dy) sy = dy > 0 ? 1 : -1;
-  sx = sx > 6 ? 6 : (sx < -6 ? -6 : sx);
-  sy = sy > 6 ? 6 : (sy < -6 ? -6 : sy);
-  s_cam_x += sx; s_cam_y += sy;
+// The calm camera: it stands still while he is inside the view with a margin, and glides once to a new place when he crosses it.
+// It only reads the game state.
+static void glide_to(int tx, int ty) {
+  int ax = tx > s_cam_x ? tx - s_cam_x : s_cam_x - tx, ay = ty > s_cam_y ? ty - s_cam_y : s_cam_y - ty;
+  int d = ax > ay ? ax + ay / 2 : ay + ax / 2;               // not less than the length of the way
+  int len = d * 1500 / GLIDE_PX_S;                           // soft start and stop: the top speed is 1.5 times the average
+  s_gl_x0 = (int16_t)s_cam_x; s_gl_y0 = (int16_t)s_cam_y; s_gl_x1 = (int16_t)tx; s_gl_y1 = (int16_t)ty;
+  s_gl_t = 0; s_gl_len = (uint16_t)(len < GLIDE_MIN_MS ? GLIDE_MIN_MS : len);
+}
+// Where the view goes on one axis: centred on the goal, but with him at least keep px from both edges.
+static int view_at(int goal, int him, int view, int keep) {
+  int v = goal - view / 2, lo = him + GC_TILE + keep - view, hi = him - keep;
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+static void camera_tick(uint32_t dt) {
+  if (s_cam_free) { s_gl_len = 0; return; }
+  int x = s_sh.x, y = s_sh.y, vx = s_gl_len ? s_gl_x1 : s_cam_x, vy = s_gl_len ? s_gl_y1 : s_cam_y;      // where it is going
+  if (s_sh.act == GQ_ACT_SLEEP) {                            // in bed: he lies in the middle
+    int tx = cam_clamp_x(x + 8 - CAM_W / 2), ty = cam_clamp_y(y + 8 - CAM_H / 2);
+    if (tx != vx || ty != vy) glide_to(tx, ty);
+  } else if ((x - vx < MARGIN_X && vx > 0) || (vx + CAM_W - x - GC_TILE < MARGIN_X && vx < WM_PIX - CAM_W) ||
+             (y - vy < MARGIN_Y && vy > 0) || (vy + CAM_H - y - GC_TILE < MARGIN_Y && vy < WM_PIX - CAM_H)) {
+    int walking = s_walking || s_moving;
+    int gx = walking ? s_goal_x * GC_TILE + 8 : x + 8, gy = walking ? s_goal_y * GC_TILE + 8 : y + 8;
+    int tx = cam_clamp_x(view_at(gx, x, CAM_W, KEEP_X)), ty = cam_clamp_y(view_at(gy, y, CAM_H, KEEP_Y));
+    if (tx != vx || ty != vy) glide_to(tx, ty);
+  }
+  if (!s_gl_len) return;
+  uint32_t t = s_gl_t + dt;
+  if (t >= s_gl_len) { s_cam_x = s_gl_x1; s_cam_y = s_gl_y1; s_gl_len = 0; return; }
+  s_gl_t = (uint16_t)t;
+  int u = (int)(t * 256 / s_gl_len), e = (u * u * (768 - 2 * u)) >> 16;      // 0 .. 256, smoothstep
+  s_cam_x = s_gl_x0 + (s_gl_x1 - s_gl_x0) * e / 256;
+  s_cam_y = s_gl_y0 + (s_gl_y1 - s_gl_y0) * e / 256;
 }
 
 // at a tile boundary: choose the next tile of the walk
@@ -359,7 +383,7 @@ void world_tick(uint32_t dt) {
 
   village_tick(dt, bed);
   weather_tick(dt, bed);
-  int cam_moved = 0, sh_moved = 0;
+  int sh_moved = 0;
   s_move_acc += dt;
   while (s_move_acc >= MOVE_MS) {
     s_move_acc -= MOVE_MS;
@@ -443,16 +467,15 @@ void world_tick(uint32_t dt) {
     sh_moved = 1;
     if (s_sh.x == s_mx && s_sh.y == s_my) s_moving = 0;
     if (++s_sh.moved >= 6) { s_sh.moved = 0; s_sh.step = (uint8_t)((s_sh.step + 1) & 3); }
-    int ox = s_cam_x, oy = s_cam_y;
-    follow_camera();
-    if (ox != s_cam_x || oy != s_cam_y) cam_moved = 1;
   }
   if (idle_standing()) {                                 // he is not frozen: the staff goes up and down, sparkles, a shuffle
     s_idle_acc += dt;
     if (s_idle_acc >= 450) { s_idle_acc = 0; s_idle_ph ^= 1; }
   } else s_idle_acc = 0;
-  if (cam_moved) g_dirty |= MAP_STRIPS;
   if (sh_moved) s_cam_free = 0;
+  int cam_x = s_cam_x, cam_y = s_cam_y;
+  camera_tick(dt);
+  if (s_cam_x != cam_x || s_cam_y != cam_y) g_dirty |= MAP_STRIPS;
 
   s_water_acc += dt;
   if (s_water_acc >= WATER_MS) { s_water_acc -= WATER_MS; g_wframe ^= 1; }
@@ -803,7 +826,7 @@ void world_debug(int cmd, int32_t arg) {
   else if (cmd == GQ_DBG_FORCE_CLIM) s_force_c = (int8_t)(arg >= 0 && arg < CL_COUNT ? arg : -1);
   else if (cmd == GQ_DBG_SET_CAM) {
     s_cam_x = cam_clamp_x((int)(arg & 1023)); s_cam_y = cam_clamp_y((int)((arg >> 10) & 1023));
-    s_cam_free = 1;
+    s_cam_free = 1; s_gl_len = 0;
     g_dirty |= MAP_STRIPS;
   }
 }

@@ -4,7 +4,7 @@ A self-playing god game for the GeekMagic 240x240 ESP8266 clock. A shaman, stand
 villagers produce to reshape the land and to lay out homes, farms and workshops. You never press anything: it is a clock
 with a little world in it, and the clock's real time is the game's time. The full plan is in [docs/DESIGN.md](docs/DESIGN.md).
 
-**Current version: r9** (the number lives in the [`VERSION`](VERSION) file). What changed in each release is in
+**Current version: r10** (the number lives in the [`VERSION`](VERSION) file). What changed in each release is in
 [RELEASE-NOTES.md](RELEASE-NOTES.md) and on the [GitHub Releases page](https://github.com/techconcert/MiniGodus/releases).
 
 ![A village at work](docs/screenshots/town-day35.png)
@@ -12,7 +12,7 @@ with a little world in it, and the clock's real time is the game's time. The ful
 ## Install and update
 
 Every build of the `main` branch is published on the [Releases page](https://github.com/techconcert/MiniGodus/releases), named by number
-(**MiniGodus r9**, ...); the newest is marked "Latest". Each release has the two firmware files, `preview.html` (the game in your browser)
+(**MiniGodus r10**, ...); the newest is marked "Latest". Each release has the two firmware files, `preview.html` (the game in your browser)
 and `SHA256SUMS.txt`. The file names also carry the short commit, for example `SDP_MiniGodus_quest_9-1a2b3c4.bin`.
 
 | File | What it is |

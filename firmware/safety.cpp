@@ -57,7 +57,8 @@ static const uint32_t AP_GRACE_MS = 10UL * 60 * 1000;  // AP stays up 10 min aft
 // RECOVERY-CHANGE (R3-0F): revision 5 = R3 plumbing (web() accessor, webout.h, weather strike words, boot kind, spare sector probe)
 // RECOVERY-CHANGE (r6): revision 12 = the config page gets a "New world" button and POST /config/world (the store keeps whole games)
 // RECOVERY-CHANGE (r7): revision 13 = the update page gets a "Switch game mode" box (GeekQuest, GeekQuestAI); page text and script only, no new route
-static const uint32_t GQ_RECOVERY_REV = 13;
+// RECOVERY-CHANGE (r10): revision 14 = the drawing loop of main.cpp sends parts of strips (lcd::pushRect); nothing else changes
+static const uint32_t GQ_RECOVERY_REV = 14;
 // RECOVERY-CHANGE (chunk1): timers of the restart gates
 static const uint32_t SLOW_STABLE_MS = 6UL * 3600 * 1000;   // `slow` counter cleared after 6 h of uptime
 static const uint32_t AUTO_MIN_UPTIME_MS = 30UL * 60 * 1000;

@@ -2,25 +2,28 @@
 // Same rules as the core: no heap, no libc, no floating point, one 240x16 strip at a time, integer maths only.
 // It reads the game state and changes nothing in the game.
 //
-// Dirty strips: everything drawn on the map depends only on the game state and on the display state below. The display state moves in one place,
-// gfx2_tick(), where g2_signature() then hashes what every map strip shows and marks the strips whose hash changed. So strips drawn at different times still
-// fit together (no tearing), and a still picture is not sent again.
+// Dirty blocks: everything drawn on the map depends only on the game state and on the display state below. The display state moves in one place,
+// gfx2_tick(), where g2_signature() then hashes what every 24 px block of every map strip shows and marks the blocks whose hash changed. So parts
+// drawn at different times still fit together (no tearing), and a still picture is not sent again. A part of a strip is drawn inside the clip range
+// g2_x0 .. g2_x1 only (nature.inc.h); inside it every pixel is the one of a whole redraw.
 #include "gfx2_art.h"
 #include "gfx2.h"
 
-static uint32_t g2_ms;                          // the clock that terrain and night light read: set by gfx2_map to one of the phases below
 static uint32_t g2_time, g2_ta;                 // real time, and the animation clock (steps of A_STEP ms)
-static uint16_t g2_wph, g2_fph;                 // water and flicker phases (steps of W_STEP and F_STEP ms)
-static uint8_t  g2_serial, g2_last_strip, g2_acc;
+static uint32_t g2_wms;                         // the time of the last refresh: each strip takes its water phase from it (g2_water_phase)
+static uint16_t g2_fph;                         // flicker phase (steps of F_STEP ms)
+static uint16_t g2_pass;                        // counts refreshes and passes: the terrain reuses rows only within one
+static uint8_t  g2_last_strip, g2_acc;
 static int16_t  g2_vx[MAXV], g2_vy[MAXV];       // where each villager is drawn (glides to his tile)
 static uint8_t  g2_night;                       // 1: the strip is lit by moonlight and lamps
 static uint8_t  g2_snowy;                       // roofs carry snow
-static uint32_t g2_sig[13];                     // what map strips 1..13 showed at the last refresh
+static uint32_t g2_sig[13][G2_COLS];            // what the blocks of map strips 1..13 showed at the last refresh
 static int g2_force_glass;                      // 1: value 14 is window glass even with a palette given (snowy roofs)
 enum { A_STEP = 160, W_STEP = 340, F_STEP = 330, REFRESH_MS = 30, GLIDE_MS = 16 };
+// water rolls over the map: strip k (1..13) changes its phase a thirteenth of a step after the one above it
+static inline uint32_t g2_water_phase(int k) { return (g2_wms + (uint32_t)((k - 1) * W_STEP / 13)) / W_STEP; }
 
 enum { M_SAND, M_G3, M_G4, M_G5, M_G6, M_ROCK, M_DIRT, M_CLIFF, M_RCLIFF, M_SNOW, M_SOIL, M_ICE, M_COUNT };
-static const uint8_t G2_BAYER[16] = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
 static const uint8_t G2_EASE[16] = {0, 0, 1, 2, 3, 4, 6, 7, 9, 10, 12, 13, 14, 15, 16, 16};
 
 static inline int g2_t4(const uint8_t* t, int x, int y) { uint8_t v = GC_RD8(t + (y << 5) + (x >> 1)); return (x & 1) ? (v & 15) : (v >> 4); }
@@ -49,15 +52,15 @@ struct G2Draw {
 };
 static GC_NOINLINE void g2_span(const G2Draw& d, int c, int n, int v) {          // n pixels of value v from sprite column c
   int a = d.x + (d.flip ? d.w - c - n : c), e = a + n;
-  if (a < 0) a = 0;
-  if (e > GC_W) e = GC_W;
+  if (a < g2_x0) a = g2_x0;
+  if (e > g2_x1) e = g2_x1;
   if (a >= e) return;
   uint16_t* p = d.dst + a;
   uint16_t* end = d.dst + e;
   if (d.thin >= 0) {
     for (int px = a; px < e; px++, p++) {
       c = px - d.x;
-      if (G2_BAYER[(d.r & 3) * 4 + (c & 3)] * 4 >= d.thin - 4) *p = blend50(*p, 0xDEFC);      // it thins out as it rises
+      if (g2_bayer((d.r & 3) * 4 + (c & 3)) * 4 >= d.thin - 4) *p = blend50(*p, 0xDEFC);      // it thins out as it rises
     }
   } else if (v == 15) {
     do { *p = g2_dark(*p); } while (++p < end);
@@ -76,7 +79,7 @@ GC_HOT static void g2_blit(int wx, int wy, int id, int flip, const uint16_t* pal
   uint16_t* const out = g2_out; const int wx0 = g2_wx0; const int wy0 = g2_wy0;
   G2Spr s = g2_info(id);
   int y = wy + s.oy, w = s.w * 2, x = wx - wx0 + (flip ? 0 : s.ox);
-  if (y >= wy0 + GC_STRIP_H || y + s.h <= wy0 || x >= GC_W || x + w <= 0) return;
+  if (y >= wy0 + GC_STRIP_H || y + s.h <= wy0 || x >= g2_x1 || x + w <= g2_x0) return;
   int r0 = y < wy0 ? wy0 - y : 0, r1 = y + s.h > wy0 + GC_STRIP_H ? wy0 + GC_STRIP_H - y : s.h;
   if (r0 < from) r0 = from;
   G2Draw d;
@@ -132,7 +135,7 @@ static void g2_foot(int cx, int cy, int r) {
   for (int y = cy - 2; y <= cy + 1; y++) {
     if (y < wy0 || y >= wy0 + GC_STRIP_H) continue;
     int w = (y == cy - 2 || y == cy + 1) ? r - 2 : r;
-    for (int x = cx - w - wx0; x < cx + w - wx0; x++) if (x >= 0 && x < GC_W) out[(y - wy0) * GC_W + x] = g2_dark(out[(y - wy0) * GC_W + x]);
+    for (int x = cx - w - wx0; x < cx + w - wx0; x++) if (x >= g2_x0 && x < g2_x1) out[(y - wy0) * GC_W + x] = g2_dark(out[(y - wy0) * GC_W + x]);
   }
 }
 
@@ -165,7 +168,7 @@ static void g2_tables(void) {
   for (int y = 0; y < 4; y++)
     for (int n = 0; n < 16; n++) {             // wide soft patches that hide the 64 pixel repeat of the grass
       int code = 0;
-      for (int x = 0; x < 4; x++) { int v = (n - 8) * 2 + (G2_BAYER[y * 4 + x] >> 1) - 4; code |= (1 + (v > 6) - (v < -9)) << (x * 2); }
+      for (int x = 0; x < 4; x++) { int v = (n - 8) * 2 + (g2_bayer(y * 4 + x) >> 1) - 4; code |= (1 + (v > 6) - (v < -9)) << (x * 2); }
       g2_patch[y][n] = (uint8_t)code;
     }
 }
@@ -188,9 +191,9 @@ static uint32_t g2_corner(int x, int y, int n) {          // tile x, y as corner
   uint8_t m = g_map[y * WM + x];
   return ((uint32_t)MT_H(m) << (3 * n)) | ((uint32_t)((m >> 3) & 1) << (12 + n)) | ((uint32_t)((g2_yard[(y * WM + x) >> 3] >> (x & 7)) & 1) << (16 + n));
 }
-static void g2_cells(int tx0, int ty0) {
+static void g2_cells(int tx0, int ty0, int j0, int j1) {
   for (int r = 0; r < G2_CROWS; r++)
-    for (int j = 0; j < G2_NC; j++) {
+    for (int j = j0; j <= j1; j++) {
       int x = tx0 + j, y = ty0 + r;
       uint32_t c = g2_corner(x, y, 0) | g2_corner(x + 1, y, 1) | g2_corner(x, y + 1, 2) | g2_corner(x + 1, y + 1, 3);
       uint32_t h = c & 7, s = (c >> 12) & 15, d = c >> 16;
@@ -200,7 +203,7 @@ static void g2_cells(int tx0, int ty0) {
     }
 }
 
-static inline void g2_texrow(uint32_t* to, const uint8_t* tex, int y) {       // one row of a 64x64 texture: 8 aligned words
+static GC_NOINLINE void g2_texrow(uint32_t* to, const uint8_t* tex, int y) {       // one row of a 64x64 texture: 8 aligned words
   const uint32_t* from = (const uint32_t*)(const void*)(tex + ((y & 63) << 5));
   for (int i = 0; i < 8; i++) {            // the nibbles of each byte change places, so that pixel x of a word is its nibble x
     uint32_t w = GC_RD32(from + i);
@@ -210,16 +213,17 @@ static inline void g2_texrow(uint32_t* to, const uint8_t* tex, int y) {       //
 static inline int g2_nib(const uint32_t* row, int x) { return (int)(row[(x >> 3) & 7] >> ((x & 7) << 2)) & 15; }
 
 // Where the cells of a row begin and end. Column i of a row is world pixel wx0 + i - 4; cell 0 is the one of column 0.
-struct G2Span { int first, cy0; };               // first: column where cell 0 starts (-15..0); cy0: cell row of g2_cell[0]
+// ca .. cb: the columns that are computed, the clip range and what its pixels look at (4 to each side).
+struct G2Span { int first, cy0, ca, cb, j0, j1; };   // first: column where cell 0 starts (-15..0); cy0: cell row of g2_cell[0]; j0 .. j1: cells
 
 GC_HOT static void g2_row(const G2Span& sp, int k, int wx0, int wy) {      // computes row wy into ring slot k
   int v = wy - 8, sy = G2_EASE[v & 15];
   const uint32_t* cell = g2_cell[(v >> 4) - sp.cy0];
   uint32_t noise[8];
   int have = 0;
-  for (int j = 0, a = sp.first; a < TW; j++, a += 16) {
+  for (int j = sp.j0, a = sp.first + sp.j0 * 16; j <= sp.j1; j++, a += 16) {
     uint32_t c = cell[j];
-    int i = a < 0 ? 0 : a, e = a + 16 > TW ? TW : a + 16;
+    int i = a < sp.ca ? sp.ca : a, e = a + 16 > sp.cb ? sp.cb : a + 16;
     if ((c & G2C_MASK) == G2C_FLAT) {
       int h = c & 7, fl = ((c >> 12) & 1) | (((c >> 16) & 1) << 1);
       int tag = 0x80 | h | (fl << 3);
@@ -264,8 +268,8 @@ GC_HOT static void g2_row(const G2Span& sp, int k, int wx0, int wy) {      // co
   }
 }
 
-GC_HOT static void g2_step(int k) {                   // moves the drop counters on to the row in slot k
-  for (int i = 0; i < TW; i += 4) {
+GC_HOT static void g2_step(const G2Span& sp, int k) {  // moves the drop counters on to the row in slot k
+  for (int i = sp.ca, e = sp.cb; i < e; i += 4) {
     if (g2_w(g2_lv[k] + i) == g2_w(g2_prev + i)) {     // the same layers as above: the drops under DROP_NONE (16: bit 4) move one row on
       uint32_t d = g2_w(g2_drop + i);
       if (d != DROP_NONE * 0x01010101u) *(G2Word*)(void*)(g2_drop + i) = d + ((~d >> 4) & 0x01010101u);
@@ -289,7 +293,6 @@ struct G2Line {
   const uint8_t* patch;                        // g2_patch of this row
   int Y, ph, wave, wave2;
 };
-
 static inline uint16_t g2_water(const G2Line& t, int X, int fr, int by) {
   int w = fr * 2, n2 = g2_nib(t.half, (X >> 1) + 20) - 8;
   int idx = (w * 10 + n2 * 60 + by * 16) >> 8;
@@ -363,7 +366,7 @@ GC_HOT static void g2_open(uint16_t* dst, const G2Line& t, int wx0, int i, int e
 
 // Any pixel: cliffs, water, edges and shadows. k, k1, k2: the slots of this row and the two below.
 GC_HOT static void g2_full(uint16_t* dst, const G2Line& t, int wx0, int i, int e, int k, int k1, int k2) {
-  static const uint16_t RECIP[12] = {0, 0, 32768, 21846, 16384, 13108, 10923, 9363, 8192, 7282, 6554, 5958};
+  alignas(4) static const uint16_t RECIP[12] GC_ROM_ATTR = {0, 0, 32768, 21846, 16384, 13108, 10923, 9363, 8192, 7282, 6554, 5958};
   for (; i < e; i++) {
     int c = i - 4, X = wx0 + c, L = g2_lv[k][i], fr = g2_fr[k][i], d = g2_drop[i], up = 0, face = 0, diff = 0;
     int by = t.by[X & 3];
@@ -375,7 +378,7 @@ GC_HOT static void g2_full(uint16_t* dst, const G2Line& t, int wx0, int i, int e
       if (d < face && up >= 3) {                 // the cliff, hung with grass or snow at its lip
         int g = g2_noise(X * 3, up * 9) > 0 ? 2 : 1;
         if (d < g && up < 7) dst[c] = g2_ram(g2_snowy && (world_temp10() < 20) ? M_SNOW : M_G3 + up - 3, d ? 1 : 2);
-        else dst[c] = g2_ram(up == 7 ? M_RCLIFF : M_CLIFF, g2_t4(G2_CLIFF, X & 63, (d * 11 * RECIP[face]) >> 16));
+        else dst[c] = g2_ram(up == 7 ? M_RCLIFF : M_CLIFF, g2_t4(G2_CLIFF, X & 63, (d * 11 * GC_RD16(&RECIP[face])) >> 16));
         if (g2_lv[k][i - 2] > L && d >= g) dst[c] = g2_dark(dst[c]);
         continue;
       }
@@ -439,9 +442,9 @@ static inline int g2_kind(int i, const uint8_t* l0, const uint8_t* l1, const uin
 // Draws one row: runs of equal fours go to the loop made for them.
 GC_HOT static void g2_shade(uint16_t* dst, const G2Line& t, int wx0, int k, int k1, int k2) {
   const uint8_t* l0 = g2_lv[k], *l1 = g2_lv[k1], *l2 = g2_lv[k2], *fr = g2_fr[k];
-  int a = 4, kind = g2_kind(4, l0, l1, l2, fr);
-  for (int i = 8; i <= TW; i += 4) {
-    int next = i < TW ? g2_kind(i, l0, l1, l2, fr) : -1;
+  int a = g2_x0 + 4, end = g2_x1 + 4, kind = g2_kind(a, l0, l1, l2, fr);
+  for (int i = a + 4; i <= end; i += 4) {
+    int next = i < end ? g2_kind(i, l0, l1, l2, fr) : -1;
     if (next == kind) continue;
     if (kind == G2R_ANY) g2_full(dst, t, wx0, a, i, k, k1, k2);
     else if (kind == G2R_WATER) g2_open(dst, t, wx0, a, i, k);
@@ -450,10 +453,10 @@ GC_HOT static void g2_shade(uint16_t* dst, const G2Line& t, int wx0, int k, int 
   }
 }
 
-static void g2_terrain(uint16_t* out, int wx0, int wy0) {
-  int ph = (int)(g2_ms / 170);
+static void g2_terrain(uint16_t* out, int wx0, int wy0, int ph) {
   static int next_x = -1, next_y = -1;
-  static uint32_t next_ms;
+  static uint16_t next_pass;
+  static uint8_t next_x0, next_x1;
   if (g2_rt_clim != g_world.climate + 1) {
     g2_rt_clim = (uint8_t)(g_world.climate + 1);
     g2_tables();
@@ -462,25 +465,27 @@ static void g2_terrain(uint16_t* out, int wx0, int wy0) {
   int tx0 = (wx0 - 12) >> 4;
   sp.first = tx0 * 16 + 12 - wx0;
   sp.cy0 = (wy0 - DROP_NONE - 8) >> 4;
-  g2_cells(tx0, sp.cy0);
-  if (next_x != wx0 || next_y != wy0 || next_ms != g2_ms) {                       // not straight below the strip drawn last
-    for (int i = 0; i < TW; i++) { g2_drop[i] = DROP_NONE; g2_prev[i] = 0; g2_up[i] = 0; }
+  sp.ca = g2_x0; sp.cb = g2_x1 + 8 > TW ? TW : g2_x1 + 8;
+  sp.j0 = (sp.ca - sp.first) >> 4; sp.j1 = (sp.cb - 1 - sp.first) >> 4;
+  g2_cells(tx0, sp.cy0, sp.j0, sp.j1);
+  if (next_x != wx0 || next_y != wy0 || next_pass != g2_pass || next_x0 != g2_x0 || next_x1 != g2_x1) {      // not straight below what was drawn last
+    for (int i = sp.ca; i < sp.cb; i++) { g2_drop[i] = DROP_NONE; g2_prev[i] = 0; g2_up[i] = 0; }
     for (int i = 0; i < G2_NC; i++) g2_tag[0][i] = g2_tag[1][i] = g2_tag[2][i] = 0;
-    for (int y = wy0 - DROP_NONE; y < wy0; y++) { g2_row(sp, 0, wx0, y); g2_step(0); }      // the cliffs that hang down from above the strip
+    for (int y = wy0 - DROP_NONE; y < wy0; y++) { g2_row(sp, 0, wx0, y); g2_step(sp, 0); }      // the cliffs that hang down from above the strip
     for (int y = wy0; y < wy0 + 2; y++) g2_row(sp, y % 3, wx0, y);
   }
-  next_x = wx0; next_y = wy0 + GC_STRIP_H; next_ms = g2_ms;
-  static const uint8_t WAVE[16] = {0, 1, 2, 4, 6, 7, 8, 8, 8, 7, 6, 4, 3, 2, 1, 0};
+  next_x = wx0; next_y = wy0 + GC_STRIP_H; next_pass = g2_pass; next_x0 = g2_x0; next_x1 = g2_x1;
+  alignas(4) static const uint8_t WAVE[16] GC_ROM_ATTR = {0, 1, 2, 4, 6, 7, 8, 8, 8, 7, 6, 4, 3, 2, 1, 0};
   G2Line t;
-  t.ph = ph; t.wave = WAVE[ph & 15]; t.wave2 = WAVE[(ph + 7) & 15];
+  t.ph = ph; t.wave = GC_RD8(&WAVE[ph & 15]); t.wave2 = GC_RD8(&WAVE[(ph + 7) & 15]);
   for (int r = 0, k = wy0 % 3; r < GC_STRIP_H; r++, k = k == 2 ? 0 : k + 1) {
     int Y = wy0 + r, k1 = k == 2 ? 0 : k + 1, k2 = k1 == 2 ? 0 : k1 + 1;
     g2_row(sp, k2, wx0, Y + 2);
-    g2_step(k);
+    g2_step(sp, k);
     g2_texrow(t.noise, G2_NOISE, Y); g2_texrow(t.half, G2_NOISE, Y >> 1); g2_texrow(t.twice, G2_NOISE, Y * 2); g2_texrow(t.big, G2_NOISE, (Y >> 2) + 30);
     g2_texrow(t.grass, G2_GRASS, Y); g2_texrow(t.soft, G2_SOFT, Y); g2_texrow(t.rock, G2_ROCK, Y);
     g2_texrow(t.caus, G2_CAUS, Y * 2 + (ph >> 2)); g2_texrow(t.caus2, G2_CAUS, Y + 17 + (ph >> 1));
-    for (int x = 0; x < 4; x++) t.by[x] = G2_BAYER[(Y & 3) * 4 + x];
+    for (int x = 0; x < 4; x++) t.by[x] = g2_bayer((Y & 3) * 4 + x);
     t.patch = g2_patch[Y & 3];
     uint16_t* dst = out + r * GC_W;
     g2_shade(dst, t, wx0, k, k1, k2);
@@ -498,13 +503,13 @@ static void g2_soil(int b, int w, int h) {
   uint16_t* const out = g2_out; const int wx0 = g2_wx0; const int wy0 = g2_wy0;
   int x0 = B[b].x * GC_TILE, y0 = B[b].y * GC_TILE, x1 = x0 + w * GC_TILE, y1 = y0 + h * GC_TILE;
   for (int y = y0 > wy0 ? y0 : wy0; y < y1 && y < wy0 + GC_STRIP_H; y++)
-    for (int x = x0 > wx0 ? x0 : wx0; x < x1 && x < wx0 + GC_W; x++) {
+    for (int x = x0 > wx0 + g2_x0 ? x0 : wx0 + g2_x0; x < x1 && x < wx0 + g2_x1; x++) {
       int e = x - x0, q = x1 - 1 - x, t = y - y0, u = y1 - 1 - y;
       int m = e < q ? e : q, n = t < u ? t : u, in = m < n ? m : n;
       if (m + n < 5) in = m + n - 4;
       if (in * 6 + g2_noise(x * 2, y * 2) < 6) continue;
-      static const uint8_t FUR[8] = {5, 4, 3, 2, 1, 2, 3, 4};
-      int idx = FUR[(y - y0 + (g2_noise(x, y0) > 2)) & 7], v = g2_t4(G2_SOFT, x & 63, y & 63);
+      alignas(4) static const uint8_t FUR[8] GC_ROM_ATTR = {5, 4, 3, 2, 1, 2, 3, 4};
+      int idx = GC_RD8(&FUR[(y - y0 + (g2_noise(x, y0) > 2)) & 7]), v = g2_t4(G2_SOFT, x & 63, y & 63);
       int mat = M_SOIL;
       if (g2_snowy && (idx >= 2 || g2_noise(x * 2 + 9, y) > 2)) { mat = M_SNOW; idx = idx > 3 ? 4 : (idx > 1 ? 3 : 2); }
       if (in * 6 + g2_noise(x * 2, y * 2) < 12) idx = 1;
@@ -602,7 +607,7 @@ static void g2_pen_back(int b, int w, int h, int row) {
   }
 }
 
-static const uint16_t G2_TUNIC[R_COUNT][3] = {      // light, middle, dark by role
+alignas(4) static const uint16_t G2_TUNIC[R_COUNT][3] GC_ROM_ATTR = {      // light, middle, dark by role
   {0x9E8D, 0x6D48, 0x43A7}, {0xF5EC, 0xDC68, 0xA2E6}, {0xB56F, 0x8BCB, 0x5A88}, {0x6D7C, 0x3C17, 0x2A90}, {0xE38B, 0xB9E7, 0x7926},
   {0xF52A, 0xC387, 0x8285}, {0xFFFF, 0xD6BC, 0x9CF7}, {0x8E9A, 0x4CF5, 0x336F}, {0xCDDC, 0x9BF8, 0x6AB1}, {0xDD71, 0xB40E, 0x7AAB}};
 
@@ -632,17 +637,17 @@ static G2Pose g2_pose(int i) {
 static void g2_villager(int i) {
   const int wx0 = g2_wx0; const int wy0 = g2_wy0;
   int x = g2_vx[i], y = g2_vy[i], role = vrole(i), cls = vcls(i), dir = V[i].fl >> 6;
-  if (y - 16 >= wy0 + GC_STRIP_H || y + 20 <= wy0 || x + 26 < wx0 || x - 8 > wx0 + GC_W) return;
+  if (y - 16 >= wy0 + GC_STRIP_H || y + 20 <= wy0 || x + 26 <= wx0 + g2_x0 || x - 8 >= wx0 + g2_x1) return;
   G2Pose o = g2_pose(i);
   int fr = o.fr, fem = (V[i].fl & F_FEM) != 0, flip = dir == 3;
   uint16_t p[16];
-  static const uint16_t HAIR[4][2] = {{0x8AE6, 0x5A05}, {0xBBC6, 0x8A65}, {0x5A48, 0x3967}, {0xE58A, 0xAB87}};
+  alignas(4) static const uint16_t HAIR[4][2] GC_ROM_ATTR = {{0x8AE6, 0x5A05}, {0xBBC6, 0x8A65}, {0x5A48, 0x3967}, {0xE58A, 0xAB87}};
   int hr = (i * 7 + fem) & 3;
   for (int k = 0; k < 16; k++) p[k] = 0;
   p[1] = 0x28E6; p[2] = 0xFE77; p[3] = 0xDC90;
-  p[4] = cls == AGE_ELDER ? 0xF7BE : HAIR[hr][0]; p[5] = cls == AGE_ELDER ? 0xBDF9 : HAIR[hr][1];
+  p[4] = cls == AGE_ELDER ? 0xF7BE : GC_RD16(&HAIR[hr][0]); p[5] = cls == AGE_ELDER ? 0xBDF9 : GC_RD16(&HAIR[hr][1]);
   int wk = (V[i].fl & F_WEAK) != 0;
-  for (int k = 0; k < 3; k++) p[6 + k] = wk ? (uint16_t)(k == 0 ? 0xAD55 : (k == 1 ? 0x8410 : 0x52AA)) : G2_TUNIC[role][k];
+  for (int k = 0; k < 3; k++) p[6 + k] = wk ? (uint16_t)(k == 0 ? 0xAD55 : (k == 1 ? 0x8410 : 0x52AA)) : GC_RD16(&G2_TUNIC[role][k]);
   p[9] = fem ? p[7] : 0x4A8C; p[10] = 0x51E5; p[11] = 0xF6AF; p[12] = 0xBC48;
   if (sick(i)) { p[2] = 0xCF13; p[3] = 0x9D6E; }
   g2_foot(x + 9, y + 15, 6);
@@ -667,7 +672,7 @@ static void g2_villager(int i) {
 }
 
 static void g2_shaman(const G2Shaman* s) {
-  static const uint16_t RB[8][4] = {{0xFC4E, 0xD9E8, 0xA0E8, 0x6086}, {0x7E3F, 0x3C5B, 0x2B14, 0x19AD}, {0xAF0E, 0x5DA9, 0x3C48, 0x22A7}, {0xF6F4, 0xD58E, 0xA40A, 0x6A67},
+  alignas(4) static const uint16_t RB[8][4] GC_ROM_ATTR = {{0xFC4E, 0xD9E8, 0xA0E8, 0x6086}, {0x7E3F, 0x3C5B, 0x2B14, 0x19AD}, {0xAF0E, 0x5DA9, 0x3C48, 0x22A7}, {0xF6F4, 0xD58E, 0xA40A, 0x6A67},
                                     {0xFF10, 0xED67, 0xBB85, 0x79E5}, {0x8F9A, 0x3D75, 0x2BD1, 0x1A6B}, {0xDF1C, 0xA535, 0x738E, 0x4208}, {0x5B9B, 0x3254, 0x214E, 0x10C9}};
   int bob = s->moving ? (int)((g2_ta / A_STEP) & 1) : 0;
   if (s->sleeping) {
@@ -678,8 +683,8 @@ static void g2_shaman(const G2Shaman* s) {
   uint16_t p[16];
   for (int k = 0; k < 16; k++) p[k] = 0;
   p[1] = 0x20C6; p[2] = 0xFE77; p[3] = 0xDC90; p[4] = 0xFFFF; p[5] = 0xC65A; p[10] = 0xFE6A; p[11] = 0xB3E6;
-  static const uint8_t RMAP[8] = {2, 3, 1, 0, 7, 5, 4, 6};          // ROBES order: green, sand, blue, red, dark blue, light green, yellow, grey
-  for (int k = 0; k < 4; k++) p[6 + k] = RB[RMAP[s->robe & 7]][k];
+  alignas(4) static const uint8_t RMAP[8] GC_ROM_ATTR = {2, 3, 1, 0, 7, 5, 4, 6};          // ROBES order: green, sand, blue, red, dark blue, light green, yellow, grey
+  for (int k = 0; k < 4; k++) p[6 + k] = GC_RD16(&RB[GC_RD8(&RMAP[s->robe & 7])][k]);
   g2_foot(s->x + 9, s->y + 15, 8);
   int flip = s->dir == DIR_RIGHT, sx = s->dir == DIR_LEFT ? s->x - 5 : s->x + 11, d = s->dir == DIR_DOWN ? 0 : (s->dir == DIR_UP ? 1 : 2);
   int sy = s->y - 11 - (s->raise ? 5 : 0);
@@ -736,8 +741,8 @@ GC_HOT static void g2_night_pass(uint16_t* out, int wx0, int wy0, const G2Shaman
       int dy = (y - o.y) * 5 / 4, R = o.R, R2 = R * R;
       if (dy * dy >= R2) continue;
       int a = o.x - wx0 - R, b = o.x - wx0 + R + 1;
-      if (a < 0) a = 0;
-      if (b > GC_W) b = GC_W;
+      if (a < g2_x0) a = g2_x0;
+      if (b > g2_x1) b = g2_x1;
       if (a >= b) continue;
       for (int q = a >> 2; q <= (b - 1) >> 2; q++)
         if (!(lit[q >> 5] & (1u << (q & 31)))) { lit[q >> 5] |= 1u << (q & 31); li[q * 4] = li[q * 4 + 1] = li[q * 4 + 2] = li[q * 4 + 3] = 0; }
@@ -749,9 +754,9 @@ GC_HOT static void g2_night_pass(uint16_t* out, int wx0, int wy0, const G2Shaman
         li[c] = (uint8_t)(v > 255 ? 255 : v);
       }
     }
-    uint16_t* p = out + r * GC_W;
-    uint32_t z0 = G2_BAYER[(r & 3) * 4] * 16u, z1 = G2_BAYER[(r & 3) * 4 + 1] * 16u, z2 = G2_BAYER[(r & 3) * 4 + 2] * 16u, z3 = G2_BAYER[(r & 3) * 4 + 3] * 16u;
-    for (int q = 0; q < GC_W / 4; q++, p += 4) {
+    uint16_t* p = out + r * GC_W + g2_x0;
+    uint32_t z0 = g2_bayer((r & 3) * 4) * 16u, z1 = g2_bayer((r & 3) * 4 + 1) * 16u, z2 = g2_bayer((r & 3) * 4 + 2) * 16u, z3 = g2_bayer((r & 3) * 4 + 3) * 16u;
+    for (int q = g2_x0 >> 2, qe = g2_x1 >> 2; q < qe; q++, p += 4) {
       if (!(lit[q >> 5] & (1u << (q & 31)))) {
         g2_moon(p, z0 | (z1 << 16)); g2_moon(p + 2, z2 | (z3 << 16));
         continue;
@@ -774,21 +779,21 @@ GC_HOT static void g2_night_pass(uint16_t* out, int wx0, int wy0, const G2Shaman
 // dither columns, then only compares.
 static void g2_clouds(uint16_t* out, int wx0, int wy0) {
   int n = shadows_wanted(s_dim);
-  static const int8_t LOBE[3][3] = {{0, 0, 34}, {-28, 6, 24}, {27, 7, 26}};
+  alignas(4) static const int8_t LOBE[3][3] GC_ROM_ATTR = {{0, 0, 34}, {-28, 6, 24}, {27, 7, 26}};
   for (int r = 0; r < GC_STRIP_H; r++)
     for (int k = 0; k < n; k++) {
       int dy0 = wy0 + r - s_cs[k][1], cx = s_cs[k][0] - wx0;
-      int a = cx - 56 < 0 ? 0 : cx - 56, b = cx + 56 > GC_W ? GC_W : cx + 56;
+      int a = cx - 56 < g2_x0 ? g2_x0 : cx - 56, b = cx + 56 > g2_x1 ? g2_x1 : cx + 56;
       if (dy0 < -26 || dy0 > 30 || a >= b) continue;
       for (int m = 0; m < 4; m++) {
-        int thr = ((G2_BAYER[(r & 3) * 4 + m] + 1) * 60 + 15) >> 4;           // the darkness from which this dither column is dark
+        int thr = ((g2_bayer((r & 3) * 4 + m) + 1) * 60 + 15) >> 4;           // the darkness from which this dither column is dark
         int lo[3], wide[3];
         for (int j = 0; j < 3; j++) {
-          int dy = (dy0 - LOBE[j][1]) * 2, R = LOBE[j][2];
+          int lx = (int8_t)GC_RD8(&LOBE[j][0]), ly = (int8_t)GC_RD8(&LOBE[j][1]), R = (int8_t)GC_RD8(&LOBE[j][2]), dy = (dy0 - ly) * 2;
           int room = (((257 - thr) * R * R + 255) >> 8) - 1 - dy * dy;          // dx^2 may be this much
           int h = -1;
           if (room >= 0) while ((h + 1) * (h + 1) <= room) h++;
-          lo[j] = cx + LOBE[j][0] - h; wide[j] = h < 0 ? 0 : 2 * h + 1;
+          lo[j] = cx + lx - h; wide[j] = h < 0 ? 0 : 2 * h + 1;
         }
         for (int x = a + ((m - a) & 3); x < b; x += 4)
           if ((unsigned)(x - lo[0]) < (unsigned)wide[0] || (unsigned)(x - lo[1]) < (unsigned)wide[1] || (unsigned)(x - lo[2]) < (unsigned)wide[2]) {
@@ -828,7 +833,7 @@ static void g2_smoke(void) {
     if (!bused(b) || bsite(b) || !fire_at(b)) continue;
     int x, y;
     g2_chimney(b, &x, &y);
-    if (y - 44 >= wy0 + GC_STRIP_H || y + 8 <= wy0 || x + 24 < wx0 || x - 8 >= wx0 + GC_W) continue;
+    if (y - 44 >= wy0 + GC_STRIP_H || y + 8 <= wy0 || x + 24 <= wx0 + g2_x0 || x - 8 >= wx0 + g2_x1) continue;
     for (int k = 0; k < 4; k++) {
       int t = (int)((g2_ta / 60 + (uint32_t)(k * 15 + b * 7)) % 60), sx = x - 4 + t / 5 + ((t / 7) & 1), sy = y - 4 - t / 2;
       if (t > 50 && (t & 1)) continue;
@@ -838,40 +843,85 @@ static void g2_smoke(void) {
 }
 
 // ---------------------------------------------------------------- what changed
-static void g2_mix(uint32_t* sig, int camy, int y0, int y1, uint32_t v) {      // v belongs to the world rows y0 .. y1 - 1
-  int a = y0 - camy, b = y1 - 1 - camy;
-  if (b < 0 || a >= 13 * GC_STRIP_H) return;
-  a = a < 0 ? 0 : a / GC_STRIP_H;
-  b = b >= 13 * GC_STRIP_H ? 12 : b / GC_STRIP_H;
-  for (int k = a; k <= b; k++) sig[k] = (sig[k] ^ v) * 16777619u;
+struct G2Sig { uint32_t h[13][G2_COLS]; int camx, camy; };
+// Where world columns x0 .. x1 - 1 and rows y0 .. y1 - 1 lie on the map: a mask of blocks, and the strips a .. b. 0: nowhere.
+static int g2_blocks(const G2Sig& g, int x0, int x1) {
+  x0 -= g.camx; x1 -= g.camx + 1;
+  if (x1 < 0 || x0 >= GC_W) return 0;
+  int a = x0 < 0 ? 0 : x0 / G2_BLK, b = x1 >= GC_W ? G2_COLS - 1 : x1 / G2_BLK;
+  return ((2 << b) - 1) & ~((1 << a) - 1);
+}
+static int g2_strips(const G2Sig& g, int y0, int y1, int* a, int* b) {
+  y0 -= g.camy; y1 -= g.camy + 1;
+  if (y1 < 0 || y0 >= 13 * GC_STRIP_H) return 0;
+  *a = y0 < 0 ? 0 : y0 / GC_STRIP_H;
+  *b = y1 >= 13 * GC_STRIP_H ? 12 : y1 / GC_STRIP_H;
+  return 1;
+}
+// Folds v (or, block by block, col) into the blocks m of the strips a .. b.
+static GC_NOINLINE void g2_fold(G2Sig& g, int m, int a, int b, uint32_t v, const uint32_t* col = 0) {
+  for (int c = 0; m >> c; c++) {
+    if (!((m >> c) & 1)) continue;
+    uint32_t x = col ? col[c] : v;
+    for (int k = a; k <= b; k++) g.h[k][c] = (g.h[k][c] ^ x) * 16777619u;
+  }
+}
+// v is drawn somewhere in columns x0 .. x1 - 1 and rows y0 .. y1 - 1 of the world. Every range covers all pixels of what it stands for.
+static GC_NOINLINE void g2_mix(G2Sig& g, int x0, int x1, int y0, int y1, uint32_t v) {
+  int m = g2_blocks(g, x0, x1), a, b;
+  if (m && g2_strips(g, y0, y1, &a, &b)) g2_fold(g, m, a, b, v);
 }
 static inline uint32_t g2_pack(int a, int b, int c) { return (uint32_t)a ^ ((uint32_t)b << 10) ^ ((uint32_t)c << 20); }
 
-// Hashes everything the map draws, strip by strip. Kept in step with gfx2_map: whatever can change there is mixed in here.
-static void g2_signature(uint32_t* sig, const G2Shaman* sh, int camx, int camy) {
-  int w = world_weather(), night = s_dim && !s_flash, snowy = world_temp10() < 10 && (g_world.climate == CL_NORTHERN || w == GQ_W_SNOW);
-  uint32_t all = g2_pack(camx, camy, w) ^ (uint32_t)(s_dim | (snowy << 1) | ((s_flash > 0) << 2) | ((world_temp10() < 20) << 3) | (g_world.climate << 4) | (s_wet << 8));
-  for (int k = 0; k < 13; k++) sig[k] = 2166136261u ^ all ^ (uint32_t)g_world.start_x ^ G.s.seed;
+// The land, row of tiles by row of tiles; the water of a strip changes with that strip's phase.
+static void g2_sig_land(G2Sig& g) {
+  int camx = g.camx, camy = g.camy;
   int tx0 = (camx >> 4) - 2, tx1 = ((camx + GC_W) >> 4) + 2, ty0 = (camy >> 4) - 2, ty1 = ((camy + 13 * GC_STRIP_H) >> 4) + 2;
   if (tx0 < 0) tx0 = 0;
   if (tx1 > WM - 1) tx1 = WM - 1;
   if (ty0 < 0) ty0 = 0;
   if (ty1 > WM - 1) ty1 = WM - 1;
-  for (int ty = ty0; ty <= ty1; ty++) {          // the land, row of tiles by row of tiles
-    uint32_t h = (uint32_t)ty;
-    int water = 0, py = ty * GC_TILE;
+  int puddles = s_wet >= 16 && (s_rainy || s_storm);      // their ripples move (weather_ground)
+  uint16_t water[13];
+  for (int k = 0; k < 13; k++) water[k] = 0;
+  for (int ty = ty0; ty <= ty1; ty++) {
+    uint32_t col[G2_COLS];
+    for (int c = 0; c < G2_COLS; c++) col[c] = (uint32_t)ty;
+    int wm = 0, py = ty * GC_TILE, a, b;
     for (int tx = tx0; tx <= tx1; tx++) {
       uint8_t m = g_map[ty * WM + tx];
-      h = (h ^ (uint32_t)(m | (world_ramp(tx, ty) << 8))) * 16777619u;
-      if (MT_H(m) <= 1) {
-        water = 1;
-        if (MT_OBJ(m) == OB_BUSH) g2_mix(sig, camy, py - 2, py + GC_TILE, g2_pack(tx, (int)(g2_ta / 700 + (uint32_t)tx) & 1, 1));      // fish
+      int px = tx * GC_TILE, h = MT_H(m);
+      uint32_t v = (uint32_t)m | ((uint32_t)world_ramp(tx, ty) << 8) | ((uint32_t)tx << 16);
+      int bm = g2_blocks(g, px - 20, px + 36);      // its terrain, shadows, stairs and whatever stands on it
+      for (int c = 0; bm >> c; c++) if ((bm >> c) & 1) col[c] = (col[c] ^ v) * 16777619u;
+      if (h <= 1) {
+        wm |= g2_blocks(g, px - 8, px + 24);      // water and beach pixels lie in the cells that have it as a corner
+        if (MT_OBJ(m) == OB_BUSH) g2_mix(g, px - 2, px + 20, py - 2, py + GC_TILE, g2_pack(tx, (int)(g2_ta / 700 + (uint32_t)tx) & 1, 1));      // fish
+      } else if (puddles && h <= 3 && !MT_OBJ(m) && MT_SOIL(m) != SOIL_BUILT && (hash2(tx, ty) & 255) < s_wet) {
+        g2_mix(g, px, px + GC_TILE, py + 4, py + 15, 0x100u | g_wframe);
       }
     }
-    g2_mix(sig, camy, py - 24, py + 40, h);
-    if (water) g2_mix(sig, camy, py - 12, py + 28, (uint32_t)g2_wph << 8);
+    if (g2_strips(g, py - 24, py + 40, &a, &b)) g2_fold(g, (1 << G2_COLS) - 1, a, b, 0, col);
+    if (wm && g2_strips(g, py - 8, py + 24, &a, &b))
+      for (int k = a; k <= b; k++) water[k] = (uint16_t)(water[k] | wm);
   }
-  for (int k = 0; k < SAP_N; k++) if (s_sap[k] != 0xFFFF) g2_mix(sig, camy, sap_y(s_sap[k]) * GC_TILE - 8, sap_y(s_sap[k]) * GC_TILE + 20, s_sap[k]);
+  for (int k = 0; k < 13; k++)
+    if (water[k]) g2_fold(g, water[k], k, k, g2_water_phase(k + 1) << 8);
+}
+
+// Hashes everything the map draws, block by block. Kept in step with gfx2_map: whatever can change there is mixed in here.
+static void g2_signature(G2Sig& g, const G2Shaman* sh) {
+  int camx = g.camx, camy = g.camy;
+  int w = world_weather(), night = s_dim && !s_flash, snowy = world_temp10() < 10 && (g_world.climate == CL_NORTHERN || w == GQ_W_SNOW);
+  uint32_t all = g2_pack(camx, camy, w) ^ (uint32_t)(s_dim | (snowy << 1) | ((s_flash > 0) << 2) | ((world_temp10() < 20) << 3) | (g_world.climate << 4) | (s_wet << 8));
+  for (int k = 0; k < 13; k++)
+    for (int c = 0; c < G2_COLS; c++) g.h[k][c] = 2166136261u ^ all ^ (uint32_t)g_world.start_x ^ G.s.seed;
+  g2_sig_land(g);
+  for (int k = 0; k < SAP_N; k++)
+    if (s_sap[k] != 0xFFFF) {
+      int px = sap_x(s_sap[k]) * GC_TILE, py = sap_y(s_sap[k]) * GC_TILE;
+      g2_mix(g, px - 4, px + 20, py - 8, py + 20, s_sap[k]);
+    }
   int mb = mon_b();
   for (int b = 0; b < MAXB; b++) {
     if (!bused(b)) continue;
@@ -879,41 +929,51 @@ static void g2_signature(uint32_t* sig, const G2Shaman* sh, int camx, int camy) 
     bdims(b, &bw_, &bh_);
     if (px - 24 >= camx + GC_W || px + bw_ * GC_TILE + 24 <= camx) continue;
     uint32_t v = (uint32_t)B[b].tp | ((uint32_t)B[b].st << 8) | ((uint32_t)B[b].x << 16) | ((uint32_t)B[b].y << 24);
-    g2_mix(sig, camy, py - 44, py + bh_ * GC_TILE + 24, v ^ ((uint32_t)fire_at(b) << 7));
+    g2_mix(g, px - 24, px + bw_ * GC_TILE + 24, py - 44, py + bh_ * GC_TILE + 24, v ^ ((uint32_t)fire_at(b) << 7));
     if (bsite(b)) continue;
-    if (tp == B_FIELD) g2_mix(sig, camy, py - 8, py + bh_ * GC_TILE + 4, (uint32_t)g2_wind() & 7);
+    if (tp == B_FIELD) g2_mix(g, px - 4, px + bw_ * GC_TILE + 12, py - 8, py + bh_ * GC_TILE + 4, (uint32_t)g2_wind() & 7);
     if (tp == B_PEN) {
       int n = g2_herd(b, bw_, bh_);
       for (int k = 0; k < n; k++) {
         int ax, ay, fr, flip;
         g2_animal(b, k, bw_, bh_, &ax, &ay, &fr, &flip);
-        g2_mix(sig, camy, ay - 4, ay + 16, g2_pack(ax, ay, fr * 2 + flip));
+        g2_mix(g, ax - 2, ax + 18, ay - 4, ay + 16, g2_pack(ax, ay, fr * 2 + flip));
       }
     }
-    if (tp == B_SHRINE && night) g2_mix(sig, camy, py + bh_ * GC_TILE - 44, py + bh_ * GC_TILE + 24, g2_fph);
-    if (fire_at(b)) { int x, y; g2_chimney(b, &x, &y); g2_mix(sig, camy, y - 42, y + 6, g2_ta / A_STEP); }
+    if (tp == B_SHRINE && night) { int cx = px + bw_ * 8; g2_mix(g, cx - 40, cx + 40, py + bh_ * GC_TILE - 44, py + bh_ * GC_TILE + 24, g2_fph); }
+    if (fire_at(b)) { int x, y; g2_chimney(b, &x, &y); g2_mix(g, x - 6, x + 22, y - 42, y + 6, g2_ta / A_STEP); }
   }
-  if (mb >= 0 && B[mb].st >= 5 && s_phase <= PH_WORSHIP) g2_mix(sig, camy, B[mb].y * GC_TILE - 20, B[mb].y * GC_TILE + 46, g2_ta / A_STEP);
+  if (mb >= 0 && B[mb].st >= 5 && s_phase <= PH_WORSHIP) {
+    int px = B[mb].x * GC_TILE, py = B[mb].y * GC_TILE;
+    g2_mix(g, px - 8, px + 60, py - 20, py + 46, g2_ta / A_STEP);
+  }
   for (int i = 0; i < MAXV; i++) {
     if (!used(i) || (vact(i) == A_SLEEP && s_home[i] < MAXB)) continue;
-    if (g2_vx[i] + 26 < camx || g2_vx[i] - 8 > camx + GC_W) continue;
+    if (g2_vx[i] + 26 <= camx || g2_vx[i] - 8 >= camx + GC_W) continue;
     G2Pose o = g2_pose(i);
     uint32_t h = g2_pack(o.x, o.y, o.fr) ^ ((uint32_t)V[i].fl << 24) ^ ((uint32_t)V[i].ra << 12);
     h = (h ^ (uint32_t)((o.bob + 4) | (o.lift << 4) | ((o.tool + 1) << 8) | ((o.icon + 1) << 12) | (sick(i) << 17) | (i << 18))) * 16777619u;
-    g2_mix(sig, camy, o.y - 14, o.y + 17, h);
+    int lo = o.x + 2, hi = o.x + 16;                    // body, hat and foot shadow; a tool or a sign reaches further
+    if (o.tool >= 0) { if ((V[i].fl >> 6) == 2) lo = o.x - 4; else hi = o.x + 26; }
+    if (o.icon >= 0 && hi < o.x + 18) hi = o.x + 18;
+    g2_mix(g, lo, hi, o.icon >= 0 ? o.y - 17 : o.y - 4, o.y + 17, h);
   }
   uint32_t v = g2_pack(sh->x, sh->y, sh->dir) ^ (uint32_t)((sh->sleeping << 24) | (sh->raise << 25) | (sh->robe << 26));
+  int lo = sh->x - 6, hi = sh->x + 22, top = sh->y - (sh->raise ? 17 : 12), end = sh->y + 18;
   if (sh->sleeping) {
     v ^= (uint32_t)(((g2_ta / A_STEP) % 3) << 4) ^ (uint32_t)(((g2_ta / 640) & 1) << 7);
-    if (night) g2_mix(sig, camy, sh->y - 40, sh->y + 56, g2_fph);          // the campfire lights the ground round him
+    lo = sh->x - 20; hi = sh->x + 24;
+    top = sh->y - 16; end = sh->y + 20;
+    if (night) g2_mix(g, sh->x - 56, sh->x + 40, sh->y - 40, sh->y + 56, g2_fph);          // the campfire lights the ground round him
   } else if (sh->moving) v ^= (uint32_t)(((g2_ta / A_STEP) & 1) << 30);
-  g2_mix(sig, camy, sh->y - 20, sh->y + 24, v);
+  g2_mix(g, lo, hi, top, end, v);
   if (sh->cast >= 0 || sh->praying) {
-    int cy = sh->cast >= 0 ? sh->wty * GC_TILE + 6 : sh->y - 10;
-    g2_mix(sig, camy, cy - 12, cy + 12, g2_pack(sh->wtx, cy, (int)(g2_ta / A_STEP)));
+    int cx = sh->cast >= 0 ? sh->wtx * GC_TILE + 8 : sh->x + 15, cy = sh->cast >= 0 ? sh->wty * GC_TILE + 6 : sh->y - 10;
+    g2_mix(g, cx - 12, cx + 12, cy - 12, cy + 12, g2_pack(sh->wtx, cy, (int)(g2_ta / A_STEP)));
   }
-  for (int k = 0, n = shadows_wanted(s_dim); k < n; k++)
-    if (s_cs[k][0] + 60 > camx && s_cs[k][0] - 60 < camx + GC_W) g2_mix(sig, camy, s_cs[k][1] - 27, s_cs[k][1] + 31, g2_pack(s_cs[k][0], s_cs[k][1], k));
+  for (int k = 0, n = shadows_wanted(s_dim); k < n; k++) g2_mix(g, s_cs[k][0] - 56, s_cs[k][0] + 56, s_cs[k][1] - 27, s_cs[k][1] + 31, g2_pack(s_cs[k][0], s_cs[k][1], k));
+  if (s_pkind == 1 || s_pkind == 2)                     // rain: the drops stand still on the screen, not in the world
+    for (int i = 0; i < s_pn; i++) g2_mix(g, camx + s_px[i] - 3, camx + s_px[i] + 1, camy + s_py[i], camy + s_py[i] + (s_pkind == 2 ? 6 : 4), g2_pack(s_px[i], s_py[i], i));
 }
 
 // One step of the display: the clocks and the villagers' glide move on, and the strips that look different now are marked.
@@ -932,32 +992,38 @@ static void g2_glide(int steps) {
 }
 void gfx2_tick(uint32_t dt, const G2Shaman* sh, int camx, int camy) {
   g2_time += dt;
-  g2_serial = (uint8_t)((g2_serial + 1) % 170);
+  g2_pass++;
   uint32_t acc = g2_acc + dt;
   if (acc < REFRESH_MS) { g2_acc = (uint8_t)acc; return; }
   g2_acc = (uint8_t)(acc % GLIDE_MS);          // carried on: the glide follows the time passed, however long a frame takes
   g2_ta = g2_time / A_STEP * A_STEP;
-  g2_wph = (uint16_t)(g2_time / W_STEP);
+  g2_wms = g2_time;
   g2_fph = (uint16_t)(g2_time / F_STEP);
   g2_glide((int)(acc / GLIDE_MS));
-  uint32_t sig[13];
-  g2_signature(sig, sh, camx, camy);
-  for (int k = 0; k < 13; k++)
-    if (sig[k] != g2_sig[k]) { g2_sig[k] = sig[k]; g_dirty |= 1u << (k + 1); }
+  G2Sig g;
+  g.camx = camx; g.camy = camy;
+  g2_signature(g, sh);
+  for (int k = 0; k < 13; k++) {
+    int m = 0;
+    for (int c = 0; c < G2_COLS; c++)
+      if (g.h[k][c] != g2_sig[k][c]) { g2_sig[k][c] = g.h[k][c]; m |= 1 << c; }
+    g_dirty_cols[k] = (uint16_t)(g_dirty_cols[k] | m);
+  }
 }
+void gfx2_clip(int x0, int x1) { g2_x0 = (uint8_t)x0; g2_x1 = (uint8_t)x1; }
 
 // ---------------------------------------------------------------- the map strip
 void gfx2_map(uint16_t* out, int wx0, int wy0, int s, const G2Shaman* sh) {
-  if (s <= g2_last_strip) g2_serial = (uint8_t)((g2_serial + 1) % 170);      // a new pass: the terrain must not reuse rows of the last one
+  if (s <= g2_last_strip) g2_pass++;      // a new pass: the terrain must not reuse rows of the last one
   g2_last_strip = (uint8_t)s;
   g2_night = s_dim ? 1 : 0;
   g2_snowy = (uint8_t)(world_temp10() < 10 && (g_world.climate == CL_NORTHERN || world_weather() == GQ_W_SNOW));
   g2_yards();
   g2_out = out; g2_wx0 = wx0; g2_wy0 = wy0;
-  g2_ms = (uint32_t)g2_wph * W_STEP + g2_serial;            // the terrain animates its water from this; the low part only tells passes apart
-  g2_terrain(out, wx0, wy0);
+  g2_terrain(out, wx0, wy0, (int)(g2_water_phase(s) * 2));
   weather_ground(out, wx0, wy0);
-  int tx0 = (wx0 >> 4) - 2, tx1 = ((wx0 + GC_W) >> 4) + 1;
+  int cx0 = wx0 + g2_x0, cx1 = wx0 + g2_x1;               // the world columns that are drawn
+  int tx0 = (cx0 >> 4) - 2, tx1 = ((cx1 - 1) >> 4) + 2;
   if (tx0 < 0) tx0 = 0;
   if (tx1 > WM - 1) tx1 = WM - 1;
   // flat things: soil, building sites, ramps, piers
@@ -965,7 +1031,7 @@ void gfx2_map(uint16_t* out, int wx0, int wy0, int s, const G2Shaman* sh) {
     if (!bused(b)) continue;
     int w, h, px = B[b].x * GC_TILE, py = B[b].y * GC_TILE, tp = btype(b), var = bvar(b);
     bdims(b, &w, &h);
-    if (py - 4 >= wy0 + GC_STRIP_H || py + h * GC_TILE + 4 <= wy0) continue;
+    if (py - 4 >= wy0 + GC_STRIP_H || py + h * GC_TILE + 4 <= wy0 || px - 24 >= cx1 || px + w * GC_TILE + 24 <= cx0) continue;
     if (tp == B_FIELD && !bsite(b)) g2_soil(b, w, h);
     else if (tp == B_FISH && !bsite(b)) { int hx, hy, qx, qy; g2_fish_at(var, &hx, &hy, &qx, &qy); g2_spr(px + qx, py + qy, G2_PIER0 + (var & 1)); }
     if (bsite(b)) {
@@ -981,11 +1047,11 @@ void gfx2_map(uint16_t* out, int wx0, int wy0, int s, const G2Shaman* sh) {
       if (o == OB_BUSH && h <= 1) g2_spr(tx * GC_TILE, ty * GC_TILE, G2_FISH0 + (int)((g2_ta / 700 + (uint32_t)tx) & 1));
       if (o == OB_NONE && MT_SOIL(m) == SOIL_FERTILE && !(m & MT_SNOW) && h >= 3) {                 // flowers on the fertile ground
         uint32_t hs = g2_hash(tx, ty);
-        static const uint16_t FL[4][2] = {{0xFFFF, 0xFE6A}, {0xFE6A, 0xDC48}, {0xF45A, 0xFFDF}, {0xAD1F, 0xFFFF}};
+        alignas(4) static const uint16_t FL[4][2] GC_ROM_ATTR = {{0xFFFF, 0xFE6A}, {0xFE6A, 0xDC48}, {0xF45A, 0xFFDF}, {0xAD1F, 0xFFFF}};
         if ((hs & 3) == 0)
           for (int k = 0; k < 5; k++) {
             int x = tx * GC_TILE + (int)((hs >> (k * 4 + 2)) & 15) - wx0, y = ty * GC_TILE + (int)((hs >> (k * 3 + 9)) & 15) - wy0, f = (int)((hs >> 28) & 3);
-            if (x >= 0 && x < GC_W - 1 && y >= 0 && y < GC_STRIP_H) { out[y * GC_W + x] = FL[f][0]; out[y * GC_W + x + 1] = FL[f][1]; if (y + 1 < GC_STRIP_H) out[(y + 1) * GC_W + x] = g2_ramp(M_G3, 1); }
+            if (x >= 0 && x < GC_W - 1 && y >= 0 && y < GC_STRIP_H) { out[y * GC_W + x] = GC_RD16(&FL[f][0]); out[y * GC_W + x + 1] = GC_RD16(&FL[f][1]); if (y + 1 < GC_STRIP_H) out[(y + 1) * GC_W + x] = g2_ramp(M_G3, 1); }
           }
       }
       for (int e = 0; e < 4; e++) {                // stairs lie over the edge they lead down (see stairs_at)
@@ -998,14 +1064,23 @@ void gfx2_map(uint16_t* out, int wx0, int wy0, int s, const G2Shaman* sh) {
       }
     }
   // standing things, from the back row to the front row: everything on a row stands before everything behind it
-  int sr = (sh->y + 8) >> 4;
-  for (int row = (wy0 >> 4) - 1; row <= (wy0 >> 4) + 5; row++) {
+  int sr = (sh->y + 8) >> 4, row0 = (wy0 >> 4) - 1, row1 = (wy0 >> 4) + 5, nb = 0, nv = 0;
+  uint8_t bl[MAXB], vl[MAXV];                  // the buildings and villagers that can show in this part
+  for (int b = 0; b < MAXB; b++) {
+    if (!bused(b)) continue;
+    int w, h;
+    bdims(b, &w, &h);
+    if (B[b].y > row1 || B[b].y + h <= row0 || B[b].x * GC_TILE - 24 >= cx1 || (B[b].x + w) * GC_TILE + 24 <= cx0) continue;
+    bl[nb++] = (uint8_t)b;
+  }
+  for (int i = 0; i < MAXV; i++)
+    if (used(i) && g2_vx[i] + 32 > cx0 && g2_vx[i] - 12 < cx1 && !(vact(i) == A_SLEEP && s_home[i] < MAXB)) vl[nv++] = (uint8_t)i;
+  for (int row = row0; row <= row1; row++) {
     if (row < 0 || row >= WM) continue;
-    for (int b = 0; b < MAXB; b++) {
-      if (!bused(b) || row < B[b].y || row >= B[b].y + 8) continue;      // no footprint is that high
-      int w, h, tp = btype(b);
+    for (int n = 0; n < nb; n++) {
+      int b = bl[n], w, h, tp = btype(b);
       bdims(b, &w, &h);
-      if (row >= B[b].y + h) continue;
+      if (row < B[b].y || row >= B[b].y + h) continue;
       if ((tp == B_FIELD || tp == B_ORCHARD) && !bsite(b)) g2_crops(b, w, row);
       else if (tp == B_PEN && !bsite(b)) g2_pen_back(b, w, h, row);
       else if (row == B[b].y + h - 1) g2_building(b);
@@ -1021,13 +1096,15 @@ void gfx2_map(uint16_t* out, int wx0, int wy0, int s, const G2Shaman* sh) {
       else if (o == OB_BUSH) g2_spr(x, y, G2_BUSH0 + cl);
       else g2_spr(x, y, (m & MT_SNOW) ? G2_ROCK2 : ((hs >> 7) % 4 == 0 ? G2_ROCK1 : G2_ROCK0));
     }
-    for (int i = 0; i < MAXV; i++) if (used(i) && ((g2_vy[i] + 8) >> 4) == row && !(vact(i) == A_SLEEP && s_home[i] < MAXB)) g2_villager(i);
+    for (int n = 0; n < nv; n++) if (((g2_vy[vl[n]] + 8) >> 4) == row) g2_villager(vl[n]);
     if (sr == row) {
       if (sh->sleeping) g2_spr(sh->x - 18, sh->y - 1, G2_FIRE0 + (int)((g2_ta / A_STEP) % 3));
       g2_shaman(sh);
     }
-    for (int b = 0; b < MAXB; b++)                 // the near rail of a pen
+    for (int n = 0; n < nb; n++) {                 // the near rail of a pen
+      int b = bl[n];
       if (bdone(b, B_PEN)) { int w, h; bdims(b, &w, &h); if (row == B[b].y + h - 1) for (int i = 0; i < w; i++) g2_spr(B[b].x * GC_TILE + i * GC_TILE, row * GC_TILE + 8, G2_FENCEH); }
+    }
   }
   g2_smoke();
   int mb = mon_b();

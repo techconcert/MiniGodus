@@ -9,6 +9,8 @@ namespace lcd {
 void begin();
 // Push a 240 x h block of big-endian RGB565 pixels starting at row y.
 void pushRows(int y, int h, const uint16_t* px);
+// Push a w x h rectangle at (x, y). px is its first pixel in a buffer 240 pixels wide; x and w must be even (4-byte aligned rows).
+void pushRect(int x, int y, int w, int h, const uint16_t* px);
 void fill(uint16_t color_be);
 // 0..100 %. 0 = backlight off.
 void setBrightness(int percent);

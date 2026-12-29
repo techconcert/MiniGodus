@@ -40,11 +40,15 @@ void gc_set_fps(int fps_x10);
 
 // Bit n set = strip n (pixel rows n*16..n*16+15) needs re-sending.
 uint32_t gc_dirty_mask(void);
-void gc_clear_dirty(void);
+// Which part of strip s needs it: bit n set = columns n*24..n*24+23 (10 bits; all set for a strip that is redrawn whole).
+uint32_t gc_dirty_cols(int strip);
+void gc_clear_dirty(void);                // clears both
 void gc_mark_all_dirty(void);
 
 // Render one 240x16 strip into out[240*16].
 void gc_render_strip(int strip, uint16_t* out);
+// The same, but only columns x0 .. x1 - 1 (multiples of 24) are drawn, at their place in the same buffer; the others are undefined afterwards.
+void gc_render_part(int strip, uint16_t* out, int x0, int x1);
 
 #include "gq_night.h"   // GC_NIGHT_START_MIN / GC_NIGHT_END_MIN: the built-in night
 

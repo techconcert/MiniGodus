@@ -10,7 +10,8 @@ enum { P_OUTLINE = 1, P_SAND = 7, P_WHITE = 13, P_GREY = 14, P_YELLOW = 15 };
 
 // ---- shared state (gamecore.cpp) ----
 extern uint16_t g_ui[16];       // untinted palette for HUD / text
-extern uint32_t g_dirty;
+extern uint32_t g_dirty;                  // strips to redraw whole
+extern uint16_t g_dirty_cols[GC_ROWS - 2];  // and, for map strips 1..13, single blocks (bit n: columns 24 n .. 24 n + 23)
 extern char     g_status[4][32];
 extern int      g_hour, g_min, g_clock_valid;
 
