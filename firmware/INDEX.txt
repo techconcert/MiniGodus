@@ -1,3 +1,3 @@
-SDP_MiniGodus_quest_9-e6f15c8.bin
-SDP_MiniGodus_test_9-e6f15c8.bin
+SDP_MiniGodus_quest_10-495d247.bin
+SDP_MiniGodus_test_10-495d247.bin
 Flash only the files listed here. Files in firmware/obsolete are old.
